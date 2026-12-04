@@ -1,0 +1,19 @@
+{
+  "name": "ai-pulse-bar",
+  "version": "0.1.0",
+  "description": "Animated Windows taskbar monitor for Antigravity & Claude Code with live agent status, quotas, and Telegram notifications",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test src/router/policy.test.js"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^35.0.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/silvio-cast/ai-pulse-bar.git"
+  }
+}

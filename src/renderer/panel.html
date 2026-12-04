@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <title>AI Pulse — Pool &amp; Controle</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body>
+    <div class="panel">
+      <header class="header">
+        <div class="title-row">
+          <div class="logo-bars">
+            <span></span><span></span><span></span>
+          </div>
+          <div>
+            <h1>AI Pulse HUD <small id="appVersion" class="app-version"></small></h1>
+            <p class="subtitle">Monitor Multi-IAs &amp; Alertas Telegram</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="btnSim" class="icon-btn" title="Simular troca entre Claude, Groq Free e AGY">⚡ Demo</button>
+          <button id="btnRefresh" class="icon-btn" title="Atualizar cotas agora">↻</button>
+          <button id="btnClose" class="icon-btn" title="Fechar gaveta">✕</button>
+        </div>
+      </header>
+
+      <nav class="tabs">
+        <button class="tab active" data-tab="pool">⚡ Pool de IAs</button>
+        <button class="tab" data-tab="live">🟢 Ao Vivo</button>
+        <button class="tab" data-tab="router">🧭 Router</button>
+        <button class="tab" data-tab="settings">📱 Telegram &amp; Config</button>
+      </nav>
+
+      <!-- TAB 1: POOL DE IAs (Cotas de todas as IAs pagas + grátis) -->
+      <section id="tab-pool" class="tab-content active">
+        <div class="pool-topbar">
+          <span class="pool-hint">Clique em uma IA para exibi-la na barra quando livre:</span>
+          <button id="btnToggleAdd" class="btn-mini">+ Adicionar IA</button>
+        </div>
+
+        <!-- Inline Add AI Form (collapsed by default) -->
+        <div id="addAiForm" class="add-form hidden">
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label">Nome da IA</label>
+              <input id="newAiName" class="text-input" placeholder="Ex: Cerebras / DeepSeek" />
+            </div>
+            <div>
+              <label class="field-label">Sigla no HUD</label>
+              <input id="newAiShort" class="text-input" maxlength="8" placeholder="Ex: CEREB" />
+            </div>
+          </div>
+          <div class="form-grid-3">
+            <div>
+              <label class="field-label">Plano</label>
+              <select id="newAiTier" class="text-input">
+                <option value="FREE">FREE (Grátis)</option>
+                <option value="PRO">PRO (Paga)</option>
+                <option value="ENT">ENT (Enterprise)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Janela 1</label>
+              <select id="newAiL1" class="text-input">
+                <option value="5h">5h</option>
+                <option value="rpm">rpm</option>
+                <option value="hora">hora</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Janela 2</label>
+              <select id="newAiL2" class="text-input">
+                <option value="dia">dia</option>
+                <option value="sem">sem</option>
+                <option value="mês">mês</option>
+              </select>
+            </div>
+          </div>
+          <div class="router-cfg">
+            <div class="router-cfg-title">🧭 Conexão para o Roteador <small>(opcional: sem chave a IA fica só visual)</small></div>
+            <div class="form-grid-2">
+              <div>
+                <label class="field-label">Formato da API</label>
+                <select id="newAiApi" class="text-input">
+                  <option value="openai">OpenAI (só perguntas)</option>
+                  <option value="anthropic">Anthropic (perguntas e código)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Modelo</label>
+                <input id="newAiModel" class="text-input" placeholder="Ex: deepseek-chat" />
+              </div>
+            </div>
+            <label class="field-label">URL base da API</label>
+            <input id="newAiUrl" class="text-input" placeholder="Ex: https://api.deepseek.com/anthropic" />
+            <label class="field-label">Limite de requisições por dia (opcional: se o provedor não informar, o app aprende no 1º limite atingido)</label>
+            <input id="newAiDailyLimit" type="number" min="1" class="text-input" placeholder="Ex: 1000" />
+            <label class="field-label">Chave de API (fica só neste PC)</label>
+            <input id="newAiKey" type="password" class="text-input" placeholder="sk-..." autocomplete="off" />
+            <div class="checks-grid">
+              <label class="check-item">
+                <input type="checkbox" id="newAiUseQ" checked />
+                <span>Usar em perguntas</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="newAiUseCode" />
+                <span id="newAiUseCodeLbl">Usar em trabalho de código</span>
+              </label>
+            </div>
+            <div class="inline-row">
+              <button id="btnTestAi" class="btn secondary">🧪 Testar conexão</button>
+              <span id="testAiFeedback" class="feedback"></span>
+            </div>
+          </div>
+          <div class="inline-row justify-between">
+            <div class="inline-row">
+              <label class="field-label">Cor:</label>
+              <input id="newAiColor" type="color" value="#2dd4bf" class="color-picker" />
+            </div>
+            <div class="inline-row">
+              <button id="btnCancelAdd" class="btn secondary">Cancelar</button>
+              <button id="btnSaveNewAi" class="btn primary">Salvar no Pool</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2-Column Grid of All AIs -->
+        <div id="poolGrid" class="pool-grid"></div>
+
+        <div class="ent-toggle-row">
+          <label class="check-item">
+            <input type="checkbox" id="chkEnterprise" />
+            <span>Antigravity em Modo Enterprise (∞ sem trava local)</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- TAB 2: AO VIVO -->
+      <section id="tab-live" class="tab-content">
+        <div class="section-label">Sessões Ativas / Recentes</div>
+        <div id="sessionsList" class="sessions-list"></div>
+
+        <div class="section-label">Últimos Eventos das IAs</div>
+        <div id="eventsList" class="events-list"></div>
+      </section>
+
+      <!-- TAB: ROUTER (fase 1: só simula a decisão) -->
+      <section id="tab-router" class="tab-content">
+        <div class="cfg-card">
+          <div class="cfg-title-row">
+            <strong>🧭 Roteador de IAs</strong>
+            <span class="status-pill waiting">Fase 3: código</span>
+          </div>
+          <p class="cfg-help">
+            Perguntas: free → Haiku. Código: Claude edita o projeto (sem commit, sem tocar em .env/chaves), outro modelo revisa e você decide Manter/Descartar.<br />
+            Prefixos: <code>!grande</code> <code>!pequena</code> <code>!rapida</code> <code>!free</code> · Ctrl+Enter executa
+          </p>
+          <label class="field-label">Pasta do projeto (precisa de Git para tarefas de código)</label>
+          <input id="routerCwd" class="text-input" placeholder="Ex: C:\Projetos\ai-pulse-bar" />
+          <textarea id="routerInput" class="text-input router-input mt-8" rows="3" placeholder="Ex: como funciona o hook-server?"></textarea>
+          <div class="inline-row mt-8">
+            <button id="btnRouteRun" class="btn primary">Executar</button>
+            <button id="btnRoute" class="btn secondary">Só simular</button>
+          </div>
+          <div id="routerResult" class="router-result"></div>
+          <div id="routerAnswer" class="router-answer hidden"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: TELEGRAM & CONFIG -->
+      <section id="tab-settings" class="tab-content">
+        <div class="cfg-card">
+          <div class="cfg-title-row">
+            <strong>📱 Notificações no Celular (Telegram)</strong>
+            <label class="toggle-inline">
+              <input type="checkbox" id="chkTgEnabled" />
+              <span>Ativado</span>
+            </label>
+          </div>
+          <p class="cfg-help">
+            1. No Telegram, fale com <b>@BotFather</b> → envie <code>/newbot</code> e copie o Token.<br />
+            2. Abra seu novo bot, toque em <b>Começar (/start)</b> e clique em <b>Detectar ID</b>!
+          </p>
+
+          <label class="field-label">Bot Token (@BotFather)</label>
+          <input id="inpBotToken" type="password" class="text-input" placeholder="123456789:AAH..." />
+
+          <label class="field-label">Seu Chat ID</label>
+          <div class="inline-row">
+            <input id="inpChatId" type="text" class="text-input" placeholder="Ex: 987654321" />
+            <button id="btnDetectChat" class="btn secondary">Detectar ID</button>
+          </div>
+
+          <div class="checks-grid">
+            <label class="check-item">
+              <input type="checkbox" id="chkNotifyDone" />
+              <span>Avisar quando a IA terminar</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="chkNotifyWait" />
+              <span>Avisar quando pedir aprovação/resposta</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="chkNotifyQuota" />
+              <span>Avisar se cota 5h passar de 85%</span>
+            </label>
+          </div>
+
+          <div class="inline-row mt-8">
+            <button id="btnSaveTg" class="btn primary">Salvar Telegram</button>
+            <button id="btnTestTg" class="btn secondary">📲 Enviar Teste</button>
+          </div>
+          <div id="tgFeedback" class="feedback"></div>
+        </div>
+
+        <div class="cfg-card">
+          <div class="cfg-title-row">
+            <strong>🔌 Hooks &amp; API para Roteador</strong>
+            <span id="hooksStatusBadge" class="status-pill idle">Verificando</span>
+          </div>
+          <p class="cfg-help">
+            Seu futuro roteador de IAs pode enviar status/cotas de qualquer IA grátis via POST em <code>http://127.0.0.1:47891/hook</code>.
+          </p>
+          <div class="inline-row">
+            <button id="btnInstallHooks" class="btn secondary">Reinstalar Hooks</button>
+            <button id="btnResetPos" class="btn secondary">Resetar Posição</button>
+          </div>
+        </div>
+
+        <div class="cfg-footer">
+          <label class="check-item">
+            <input type="checkbox" id="chkAutoStart" />
+            <span>Iniciar com o Windows</span>
+          </label>
+          <button id="btnQuit" class="btn danger">Sair do App</button>
+        </div>
+      </section>
+    </div>
+
+    <script src="./panel.js"></script>
+  </body>
+</html>

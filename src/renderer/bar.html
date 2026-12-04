@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <title></title>
+    <link rel="stylesheet" href="./bar.css" />
+  </head>
+  <body>
+    <div id="hud" class="hud state-idle">
+      <!-- Left: Live Equalizer + [TAG·AGENTS] + Action (opens Live tab) -->
+      <button id="liveBtn" class="live-zone" title="Clique para ver sessões e agentes ao vivo">
+        <div id="eqWrap" class="eq-wrap">
+          <span class="eq-bar b1"></span>
+          <span class="eq-bar b2"></span>
+          <span class="eq-bar b3"></span>
+          <span class="eq-bar b4"></span>
+          <span id="statusDot" class="status-dot"></span>
+        </div>
+
+        <span id="hudTag" class="hud-tag">[IDLE]</span>
+        <span id="hudAction" class="hud-action">Livre</span>
+      </button>
+
+      <!-- Right: Dynamic 5h + Weekly/Daily Quotas of CURRENT Active AI + Pool Drawer button -->
+      <button id="poolBtn" class="quota-zone" title="Clique para abrir o Pool de todas as IAs">
+        <div class="q-col">
+          <span id="qPrimaryText" class="q-text">5h --</span>
+          <div class="q-track"><div id="qPrimaryBar" class="q-fill" style="width: 0%"></div></div>
+        </div>
+        <div class="q-col">
+          <span id="qSecondaryText" class="q-text q-sec">sem --</span>
+          <div class="q-track"><div id="qSecondaryBar" class="q-fill q-sec-fill" style="width: 0%"></div></div>
+        </div>
+        <span id="poolCount" class="pool-badge">▴5</span>
+      </button>
+
+      <!-- Telegram / Config gear -->
+      <button id="gearBtn" class="gear-btn" title="Telegram &amp; Configurações">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span id="tgDot" class="tg-dot hidden"></span>
+      </button>
+
+      <div id="scanline" class="scanline hidden"></div>
+    </div>
+
+    <script src="./bar.js"></script>
+  </body>
+</html>
