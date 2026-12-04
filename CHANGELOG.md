@@ -2,6 +2,20 @@
 
 Mudanças de cada versão. Formato: [SemVer](https://semver.org/lang/pt-BR/). `MAIOR.MENOR.CORREÇÃO`.
 
+## [0.2.0] - 2026-12-04
+
+Precisão: o roteador decide com números medidos, e reiniciar o app não perde o estado.
+
+### Calibração da cota do Claude
+- Mede quantos tokens custam 1% da cota de 5h e da semanal: a cada leitura da cota, soma os tokens gastos
+  desde a anterior (transcrições do Claude Code + execuções do roteador) e compara com quanto o % subiu.
+- O roteador troca o valor fixo (20 mil tokens por 1%) pelo medido assim que houver dados suficientes.
+- A semanal tem custo próprio, então o roteador não bloqueia o Opus antes da hora quando a semana está alta.
+
+### Estado que sobrevive ao reinício
+- Alertas de cota do Telegram já enviados não se repetem depois de reiniciar o app.
+- IAs em espera após erro ou limite continuam em espera depois de reiniciar.
+
 ## [0.1.0] - 2026-12-04
 
 Primeira versão publicada.

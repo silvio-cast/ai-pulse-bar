@@ -7,6 +7,8 @@ const { runOpenAICompat } = require("./providers/openai-compat");
 const git = require("./git");
 const { isSensitive, claudeDenyRules } = require("./sensitive");
 const { UsageTracker } = require("./usage");
+const { weightedTokens } = require("./calibrate");
+const { readJson, writeJson } = require("./json-file");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -81,14 +83,28 @@ class RouterEngine {
   /**
    * @param {{ getQuotas: () => object, getConfig: () => object,
    *           emit?: (provider: string, payload: object) => void,
-   *           onApproval?: (pending: object) => void }} deps
+   *           onApproval?: (pending: object) => void, usageFile?: string, cooldownFile?: string,
+   *           onClaudeTokens?: (n: number) => void, getCalibration?: () => {fiveHour, weekly} }} deps
    */
-  constructor({ getQuotas, getConfig, emit = () => {}, onApproval = () => {}, usageFile = null }) {
+  constructor({
+    getQuotas,
+    getConfig,
+    emit = () => {},
+    onApproval = () => {},
+    usageFile = null,
+    cooldownFile = null,
+    onClaudeTokens = () => {},
+    getCalibration = () => ({}),
+  }) {
     this.getQuotas = getQuotas;
     this.getConfig = getConfig;
     this.emit = emit;
     this.onApproval = onApproval;
-    this.cooldowns = {};
+    this.cooldownFile = cooldownFile;
+    // esperas sobrevivem ao reinício: não volta a bater numa IA que acabou de dar limite
+    this.cooldowns = readJson(cooldownFile, {});
+    this.onClaudeTokens = onClaudeTokens;
+    this.getCalibration = getCalibration;
     this.busy = false;
     this.pending = new Map(); // id → mudança esperando Manter/Descartar
     this.termsCache = { cwd: null, at: 0, terms: null };
@@ -102,9 +118,17 @@ class RouterEngine {
     return out;
   }
 
-  // Só IAs do Pool: o Claude da assinatura já tem a cota medida pela API da Anthropic.
+  _cool(key, ms) {
+    const now = Date.now();
+    this.cooldowns[key] = now + ms;
+    for (const [k, until] of Object.entries(this.cooldowns)) if (until <= now) delete this.cooldowns[k];
+    writeJson(this.cooldownFile, this.cooldowns);
+  }
+
+  // IA do Pool: contador de uso. Claude da assinatura: tokens vão para a calibração da cota.
   _recordUsage(ex, res) {
-    if (ex.provider === "claude" || !res?.usage) return;
+    if (!res?.usage) return;
+    if (ex.provider === "claude") return this.onClaudeTokens(weightedTokens(res.usage.raw));
     this.usage.record(ex.provider, { tokens: (res.usage.input || 0) + (res.usage.output || 0), rateLimit: res.rateLimit });
   }
 
@@ -119,7 +143,13 @@ class RouterEngine {
   }
 
   _ctx(contextTokens = 0) {
-    return { quotas: this.getQuotas(), config: this.getConfig(), cooldowns: this.cooldowns, usage: this.usageSummaries(), contextTokens };
+    // custo da cota medido de verdade vence o valor fixo do config
+    const cfg = this.getConfig();
+    const cal = this.getCalibration() || {};
+    const router = { ...(cfg.router || {}) };
+    if (cal.fiveHour) router.tokensPerPct = cal.fiveHour;
+    if (cal.weekly) router.tokensPerPctWeekly = cal.weekly;
+    return { quotas: this.getQuotas(), config: { ...cfg, router }, cooldowns: this.cooldowns, usage: this.usageSummaries(), contextTokens };
   }
 
   preview(text, contextTokens = 0) {
@@ -170,7 +200,7 @@ class RouterEngine {
         } catch (err) {
           const code = err.code || "default";
           if (code === "rate_limit" && ex.provider !== "claude") this.usage.hit(ex.provider, err.retryAfterMs ?? null);
-          this.cooldowns[ex.key] = Date.now() + (err.retryAfterMs || COOLDOWN_MS[code] || COOLDOWN_MS.default);
+          this._cool(ex.key, err.retryAfterMs || COOLDOWN_MS[code] || COOLDOWN_MS.default);
           fallbacks.push({ provider: ex.provider, model: ex.model, error: String(err.message || err) });
           this.emit(ex.provider, { conversationId: sessionId, hookEventName: "Stop", cwd, error: String(err.message || err) });
         }
@@ -288,7 +318,7 @@ class RouterEngine {
         this._recordUsage(ex, res);
       } catch (err) {
         failed = err;
-        if (err.code === "rate_limit") this.cooldowns[ex.key] = Date.now() + COOLDOWN_MS.rate_limit;
+        if (err.code === "rate_limit") this._cool(ex.key, COOLDOWN_MS.rate_limit);
         res = { text: `A execução falhou: ${err.message}`, usage: null };
       }
 
@@ -322,6 +352,7 @@ class RouterEngine {
             systemPrompt: REVIEW_PROMPT,
             timeoutMs: REVIEW_TIMEOUT_MS,
           });
+          this.onClaudeTokens(weightedTokens(r.usage.raw));
           review = `Revisão (${d.review.by.model}):\n${r.text}`;
         } catch (err) {
           review = `A revisão falhou: ${err.message}`;

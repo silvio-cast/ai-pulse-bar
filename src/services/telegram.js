@@ -1,3 +1,5 @@
+const { readJson, writeJson } = require("../router/json-file");
+
 function escapeHtml(str) {
   return String(str || "")
     .replace(/&/g, "&amp;")
@@ -14,10 +16,12 @@ function formatDuration(secs) {
 }
 
 class TelegramNotifier {
-  constructor(getConfig) {
+  constructor(getConfig, stateFile = null) {
     this.getConfig = getConfig;
     this.lastSentByKey = new Map();
-    this.quotaWarnedReset = new Map();
+    this.stateFile = stateFile;
+    // janela já avisada → quando ela reseta (s); fica em arquivo para o reinício não repetir o alerta
+    this.quotaWarned = readJson(stateFile, {});
   }
 
   // Nome amigável do provedor: Claude, Antigravity ou a IA cadastrada no Pool.
@@ -261,10 +265,13 @@ class TelegramNotifier {
     ];
     for (const w of windows) {
       if (w.pct == null || w.pct < threshold) continue;
-      // shortcut: dedupe em memória, reinício do app repete 1 alerta por janela; persistir se incomodar
       const windowKey = `${provider}:${w.id}:${w.resetsAt || "win"}`;
-      if (this.quotaWarnedReset.get(windowKey)) continue;
-      this.quotaWarnedReset.set(windowKey, true);
+      if (this.quotaWarned[windowKey]) continue;
+      const nowS = Date.now() / 1000;
+      for (const [k, until] of Object.entries(this.quotaWarned)) if (until < nowS) delete this.quotaWarned[k];
+      // sem horário de reset: esquece em 7 dias
+      this.quotaWarned[windowKey] = w.resetsAt || nowS + 7 * 86_400;
+      writeJson(this.stateFile, this.quotaWarned);
       const reset = w.resetsAt
         ? `\n🔄 Reseta em ${new Date(w.resetsAt * 1000).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`
         : "";

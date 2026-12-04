@@ -76,6 +76,7 @@ function runClaude({ prompt, model, cwd, tools = "", permissionMode, disallowed 
         usage: {
           input: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0),
           output: u.output_tokens || 0,
+          raw: u, // a calibração da cota pesa cada tipo de token
         },
       });
     });

@@ -1,12 +1,13 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require("electron");
 const path = require("node:path");
+const os = require("node:os");
 const { loadConfig, saveConfig, APP_DATA_DIR } = require("./services/config");
 const { StateStore } = require("./services/state-store");
 const { scanAntigravity } = require("./services/antigravity");
 const { fetchClaudeUsage, getLastClaudeQuota } = require("./services/claude");
 const { startHookServer } = require("./services/hook-server");
 const { TelegramNotifier } = require("./services/telegram");
-const { RouterEngine } = require("./router");
+const { RouterEngine, QuotaCalibrator } = require("./router");
 const {
   getHooksStatus,
   installAllHooks,
@@ -29,7 +30,11 @@ let config = loadConfig();
 const store = new StateStore();
 // mostra a última cota conhecida já na abertura, em vez de "--" até o 1º fetch
 if (getLastClaudeQuota()) store.updateQuota("claude", { ...getLastClaudeQuota(), stale: true });
-const telegram = new TelegramNotifier(() => config);
+const telegram = new TelegramNotifier(() => config, path.join(APP_DATA_DIR, "telegram-alerts.json"));
+const calibrator = new QuotaCalibrator({
+  file: path.join(APP_DATA_DIR, "quota-calibration.json"),
+  projectsDir: path.join(os.homedir(), ".claude", "projects"),
+});
 
 let barWin = null;
 let panelWin = null;
@@ -217,6 +222,9 @@ const routerEngine = new RouterEngine({
   getQuotas: () => store.quotas,
   getConfig: () => config,
   usageFile: path.join(APP_DATA_DIR, "router-usage.json"),
+  cooldownFile: path.join(APP_DATA_DIR, "router-cooldowns.json"),
+  onClaudeTokens: (n) => calibrator.addTokens(n),
+  getCalibration: () => calibrator.ratios(),
   // tarefas do roteador aparecem na barra/Live/Telegram pelo mesmo caminho dos hooks
   emit: (provider, payload) => store.handleHookEvent(provider, payload),
   // mudança de código pronta: pede Manter/Descartar no Telegram (e o painel mostra os mesmos botões)
@@ -269,6 +277,11 @@ async function refreshAntigravity() {
 async function refreshClaude() {
   const quota = await fetchClaudeUsage(config, true);
   store.updateQuota("claude", quota);
+  try {
+    calibrator.onQuota(quota);
+  } catch (err) {
+    console.error("[calibração]", err.message);
+  }
 }
 
 async function refreshAllQuotas() {

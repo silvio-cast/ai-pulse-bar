@@ -166,3 +166,67 @@ test("uso: média, limite do provedor, aprendido no 429 e pulo quando acaba", ()
   assert.match(d.attempts[0].note, /cota do dia acabou/);
   assert.equal(d.executor.model, "haiku");
 });
+
+test("calibração: tokens das transcrições ÷ % que subiu; reset de janela não conta", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { QuotaCalibrator } = require("./calibrate");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cal-"));
+  const tf = path.join(dir, "proj", "s.jsonl");
+  fs.mkdirSync(path.dirname(tf));
+  const line = (id, inp) => JSON.stringify({ type: "assistant", message: { id, usage: { input_tokens: inp, output_tokens: 0, cache_read_input_tokens: 10000 } } }) + "\n";
+  fs.writeFileSync(tf, line("old", 999999)); // histórico de antes do app: não entra
+  const file = path.join(dir, "cal.json");
+  const q = (p5, p7, r5 = 1000) => ({ status: "ok", fiveHourPct: p5, weeklyPct: p7, fiveHourResetsAt: r5, weeklyResetsAt: 9000 });
+
+  let cal = new QuotaCalibrator({ file, projectsDir: dir });
+  cal.onQuota(q(10, 50));
+  fs.appendFileSync(tf, line("a", 19000) + line("a", 19000)); // mesma resposta em 2 linhas: conta 1x (19000 + 10% de 10000)
+  cal.addTokens(10000); // roteador
+  cal.onQuota(q(12, 50));
+  assert.equal(cal.ratios().fiveHour, null); // só 2% visto: ainda pouco
+
+  cal = new QuotaCalibrator({ file, projectsDir: dir }); // reinício: continua de onde parou
+  fs.appendFileSync(tf, line("b", 29000));
+  cal.onQuota(q(13, 51));
+  const r = cal.ratios();
+  assert.equal(r.fiveHour, Math.round((30000 + 30000) / 3));
+  assert.equal(r.weekly, 60000);
+
+  fs.appendFileSync(tf, line("c", 500000));
+  cal.onQuota(q(2, 51, 1000 + 18000)); // janela de 5h resetou: amostra descartada
+  assert.equal(cal.ratios().fiveHour, r.fiveHour);
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  // semanal calibrada: 1% da semana custa mais tokens, então não bloqueia antes da hora
+  const ctx = base({ quotas: { claude: { status: "ok", fiveHourPct: 10, weeklyPct: 88 } } });
+  ctx.config = { ...ctx.config, router: { tokensPerPct: 20000 } };
+  const big = "refatorar a arquitetura do projeto inteiro";
+  assert.notEqual(preview(big, ctx).executor?.model, "opus"); // custo da semanal = do 5h → passa de 90%
+  ctx.config.router.tokensPerPctWeekly = 200000;
+  assert.equal(preview(big, ctx).executor.model, "opus");
+});
+
+test("estado sobrevive ao reinício: esperas do roteador e alerta de cota do Telegram", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { RouterEngine } = require("./engine");
+  const { TelegramNotifier } = require("../services/telegram");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-"));
+  const cooldownFile = path.join(dir, "cd.json");
+  const deps = { getQuotas: () => ({}), getConfig: () => ({}), cooldownFile };
+  new RouterEngine(deps)._cool("groq", 60_000);
+  assert.ok(new RouterEngine(deps).cooldowns.groq > Date.now());
+
+  const tfile = path.join(dir, "tg.json");
+  const cfg = () => ({ telegram: { enabled: true, notifyOnQuotaWarning: true, botToken: "x", chatId: "1", quotaWarningThreshold: 80 } });
+  const quota = { fiveHourPct: 90, fiveHourResetsAt: Date.now() / 1000 + 3600, weeklyPct: 10 };
+  let sent = 0;
+  const mk = () => Object.assign(new TelegramNotifier(cfg, tfile), { sendMessage: async () => sent++ });
+  await mk().checkQuotaWarning("claude", quota);
+  await mk().checkQuotaWarning("claude", quota); // "reiniciou": não repete
+  assert.equal(sent, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

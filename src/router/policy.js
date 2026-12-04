@@ -8,8 +8,9 @@ const DEFAULT_ROUTER_CONFIG = {
     antigravity: { large: "Gemini Pro", medium: "Gemini Flash" },
   },
   ceilings: { fiveHour: 80, fiveHourLarge: 70, weekly: 90 },
-  // shortcut: valor conservador fixo; calibrar pela variação real de % após cada execução (fase 3)
+  // ponto de partida; a calibração (calibrate.js) troca pelo valor medido quando tiver dados
   tokensPerPct: 20000,
+  tokensPerPctWeekly: null,
   freeOrder: ["groq", "gemini-free", "openrouter"],
   freeMaxTokens: 6000,
 };
@@ -20,8 +21,8 @@ const KIND_LABEL = {
   quick_question: "pergunta rápida",
 };
 
-function costPct(estTokens, rc) {
-  return Math.round((estTokens / Math.max(1, rc.tokensPerPct)) * 10) / 10;
+function costPct(estTokens, perPct) {
+  return Math.round((estTokens / Math.max(1, perPct)) * 10) / 10;
 }
 
 // Checa se uma cota paga aguenta a tarefa com margem.
@@ -31,13 +32,15 @@ function paidMargin(quota, estTokens, size, rc, { unlimited = false } = {}) {
     return { ok: false, note: quota?.status === "expired" ? "login expirado" : "sem login" };
   }
   if (quota.fiveHourPct == null) return { ok: false, note: "cota desconhecida" };
-  const cost = costPct(estTokens, rc);
+  const cost = costPct(estTokens, rc.tokensPerPct);
+  // sem calibração da semanal, usa o custo do 5h (superestima: 1% da semana custa bem mais tokens)
+  const cost7 = rc.tokensPerPctWeekly ? costPct(estTokens, rc.tokensPerPctWeekly) : cost;
   const ceil5 = size === "large" ? rc.ceilings.fiveHourLarge : rc.ceilings.fiveHour;
   const p5 = quota.fiveHourPct + cost;
-  const p7 = (quota.weeklyPct ?? 0) + cost;
+  const p7 = (quota.weeklyPct ?? 0) + cost7;
   if (p5 > ceil5) return { ok: false, note: `5h ${Math.round(quota.fiveHourPct)}% + ~${cost}% > ${ceil5}%` };
   if (p7 > rc.ceilings.weekly) {
-    return { ok: false, note: `semanal ${Math.round(quota.weeklyPct)}% + ~${cost}% > ${rc.ceilings.weekly}%` };
+    return { ok: false, note: `semanal ${Math.round(quota.weeklyPct)}% + ~${cost7}% > ${rc.ceilings.weekly}%` };
   }
   return { ok: true, note: `5h ${Math.round(quota.fiveHourPct)}% + ~${cost}%` };
 }

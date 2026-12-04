@@ -1,7 +1,7 @@
 // Uso por IA do Pool: requisições e tokens por dia, média por requisição e limite diário.
 // Limite, em ordem de confiança: o que o provedor informa nos cabeçalhos (Groq) → o que o usuário digitou
 // → o aprendido no último 429 "diário" (nº de requisições feitas no dia até bater no limite).
-const fs = require("node:fs");
+const { readJson, writeJson } = require("./json-file");
 
 const KEEP_DAYS = 14;
 // 429 com espera curta é limite por minuto, não diz nada sobre a cota do dia
@@ -28,23 +28,11 @@ function parseRateHeaders(headers) {
 class UsageTracker {
   constructor(file = null) {
     this.file = file;
-    this.data = {};
-    if (file) {
-      try {
-        this.data = JSON.parse(fs.readFileSync(file, "utf8")) || {};
-      } catch {
-        this.data = {};
-      }
-    }
+    this.data = readJson(file, {});
   }
 
   _save() {
-    if (!this.file) return;
-    try {
-      fs.writeFileSync(this.file, JSON.stringify(this.data));
-    } catch (err) {
-      console.error("[usage] não salvou:", err.message);
-    }
+    writeJson(this.file, this.data);
   }
 
   _p(id) {
