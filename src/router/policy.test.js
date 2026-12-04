@@ -230,3 +230,43 @@ test("estado sobrevive ao reinício: esperas do roteador e alerta de cota do Tel
   assert.equal(sent, 1);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("porta local do pulse: exige JSON no POST e repassa aprovação", async () => {
+  const { startHookServer } = require("../services/hook-server");
+  const decisions = {};
+  const api = {
+    context: () => ({ quotas: { claude: null } }),
+    tokens: (n) => ({ ok: true, n }),
+    approvalCreate: async (p) => ((decisions[p.id] = null), { ok: true, telegram: false }),
+    approvalGet: (id) => ({ decision: decisions[id] ?? null }),
+    approvalDone: async (id, r) => ({ ok: true, id, action: r.action }),
+  };
+  const server = startHookServer(0, () => {}, () => {}, api);
+  await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (url, body, type = "application/json") =>
+    fetch(base + url, { method: "POST", headers: { "Content-Type": type }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post("/router/approval", { id: "a1", files: [] }, "text/plain")).status, 415); // site no navegador
+    assert.deepEqual(await (await post("/router/approval", { id: "a1", files: [] })).json(), { ok: true, telegram: false });
+    decisions.a1 = "discard";
+    assert.deepEqual(await (await fetch(`${base}/router/approval/a1`)).json(), { decision: "discard" });
+    assert.equal((await (await post("/router/approval/a1/done", { action: "discard", ok: true })).json()).action, "discard");
+    assert.equal((await fetch(`${base}/router/approval/../../x`)).status, 404);
+  } finally {
+    server.close();
+  }
+});
+
+test("aviso de 'parado no prompt' do Claude Code não vira pedido de aprovação", () => {
+  const { StateStore } = require("../services/state-store");
+  const store = new StateStore();
+  let notified = 0;
+  store.on("notify", () => notified++);
+  store.handleHookEvent("claude", { session_id: "s1", hook_event_name: "Notification", notification_type: "idle_prompt", message: "Claude is waiting for your input" });
+  store.handleHookEvent("claude", { session_id: "s2", hook_event_name: "Notification", message: "Claude needs your permission to use Bash" });
+  const st = Object.fromEntries([...store.sessions.values()].map((s) => [s.sessionId, s.status]));
+  assert.equal(st.s1, "idle");
+  assert.equal(st.s2, "waiting");
+  assert.equal(notified, 1);
+});

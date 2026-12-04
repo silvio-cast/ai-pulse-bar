@@ -1,6 +1,6 @@
 # AI Pulse Bar
 
-Barra fininha na barra de tarefas do Windows que mostra, ao vivo, o que o **Claude Code** e o **Antigravity** estão fazendo e quanto resta das cotas. Inclui um **roteador de IAs** que escolhe o modelo certo para cada pedido e avisa no **Telegram**.
+Barra fininha na barra de tarefas do Windows que mostra, ao vivo, o que o **Claude Code** e o **Antigravity** estão fazendo e quanto resta das cotas. Inclui o **`pulse`**, um roteador de IAs para o terminal que escolhe o modelo certo para cada pedido, com aprovação pelo **Telegram**.
 
 ## O que faz
 
@@ -8,12 +8,26 @@ Barra fininha na barra de tarefas do Windows que mostra, ao vivo, o que o **Clau
 - **Painel** (clique na barra):
   - **Pool de IAs:** cadastre IAs grátis ou pagas (Groq, Gemini, NVIDIA, OpenRouter, DeepSeek...) com chave própria e teste a conexão.
   - **Ao Vivo:** sessões e ferramentas em uso.
-  - **Router:** digite um pedido e ele decide quem faz:
-    - Tarefa grande de código: o modelo grande executa e revisa o próprio trabalho.
-    - Tarefa pequena de código: o modelo médio executa e o grande revisa só o diff.
-    - Pergunta: tenta as IAs grátis primeiro e só depois as pagas.
-    - Respeita a margem da cota: se uma IA não tiver folga, passa para a próxima.
-  - **Telegram & Config:** alertas de cota (5h e semanal) e aprovação das mudanças de código por botão (✅ Manter / ↩️ Descartar).
+  - **Telegram & Config:** alertas de cota (5h e semanal) e aprovação das mudanças de código do `pulse` por botão (✅ Manter / ↩️ Descartar).
+
+## Roteador no terminal (`pulse`)
+
+Para quem usa IA pelo prompt de comando. Roda na pasta onde você está e usa as IAs cadastradas no Pool do painel.
+
+```bash
+pulse                                    # modo interativo (digite os pedidos, /ajuda para os comandos)
+pulse "como funciona o hook-server?"     # pergunta (lê o projeto da pasta atual)
+pulse "corrige o bug do login"           # trabalho de código
+pulse --dry "pedido"                     # só mostra quem executaria
+```
+
+- Tarefa grande de código: o modelo grande executa e revisa o próprio trabalho.
+- Tarefa pequena de código: o modelo médio executa e o grande revisa só o diff.
+- Pergunta: tenta as IAs grátis primeiro e só depois as pagas.
+- Respeita a margem da cota: se uma IA não tiver folga, passa para a próxima.
+- Ao fim de uma tarefa de código, pergunta Manter/Descartar no terminal. Com o app aberto, a pergunta também chega no Telegram e vale a que você responder primeiro.
+
+O app da barra é opcional para o `pulse`: sem ele, a cota do Claude é lida direto e a aprovação fica só no terminal.
 
 ## Segurança
 
@@ -37,6 +51,12 @@ npm install
 npm start
 ```
 
+Para ter o comando `pulse` em qualquer pasta, rode uma vez dentro da pasta do projeto:
+
+```bash
+npm link
+```
+
 Na primeira execução, os hooks do Claude Code (`~/.claude/settings.json`) e do Antigravity (`~/.gemini/config/hooks.json`) são instalados sozinhos. Para reinstalar, use **Telegram & Config → Reinstalar Hooks**.
 
 Para iniciar com o Windows, ative a opção no painel. Para reiniciar o app, dê dois cliques em `Iniciar-AI-Pulse.bat`. Ele fecha só esta instância; os outros apps continuam abertos.
@@ -52,6 +72,7 @@ npm test
 ```
 src/main.js            processo principal (janelas, IPC, timers)
 src/services/          cotas, hooks, servidor local (127.0.0.1:47891), Telegram, config
+bin/pulse.js           comando pulse (roteador no terminal)
 src/router/            roteador: classify → policy (decisão pura, testável) → engine (execução)
 src/renderer/          barra e painel
 scripts/hook-sender.mjs  ponte dos hooks para o app

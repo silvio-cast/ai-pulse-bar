@@ -1,5 +1,5 @@
 // Executa o que a policy decidiu: perguntas (fase 2) e trabalho de código com diff + revisão + aprovação (fase 3).
-// Não importa nada do Electron: recebe getQuotas/getConfig/emit/onApproval de fora.
+// Não importa nada do Electron: quem usa é o pulse (bin/pulse.js), que passa cwd/getQuotas/getConfig/emit de fora.
 const { classify } = require("./classify");
 const { decide } = require("./policy");
 const { runClaude, projectQuestionPrompt, anthropicEnv } = require("./providers/claude-cli");
@@ -81,12 +81,13 @@ function publicView(p) {
 
 class RouterEngine {
   /**
-   * @param {{ getQuotas: () => object, getConfig: () => object,
+   * @param {{ cwd?: string, getQuotas: () => object, getConfig: () => object,
    *           emit?: (provider: string, payload: object) => void,
    *           onApproval?: (pending: object) => void, usageFile?: string, cooldownFile?: string,
    *           onClaudeTokens?: (n: number) => void, getCalibration?: () => {fiveHour, weekly} }} deps
    */
   constructor({
+    cwd = "",
     getQuotas,
     getConfig,
     emit = () => {},
@@ -96,6 +97,7 @@ class RouterEngine {
     onClaudeTokens = () => {},
     getCalibration = () => ({}),
   }) {
+    this.cwd = cwd; // pasta onde o pulse foi chamado
     this.getQuotas = getQuotas;
     this.getConfig = getConfig;
     this.emit = emit;
@@ -133,7 +135,7 @@ class RouterEngine {
   }
 
   _projectTerms() {
-    const cwd = this.getConfig().router?.cwd || "";
+    const cwd = this.cwd;
     if (!cwd || !fs.existsSync(cwd)) return null;
     const cache = this.termsCache;
     if (cache.cwd !== cwd || Date.now() - cache.at > TERMS_TTL_MS) {
@@ -167,7 +169,7 @@ class RouterEngine {
     const fallbacks = [];
     const started = Date.now();
     const sessionId = `router-${started.toString(36)}`;
-    const cwd = this.getConfig().router?.cwd || "";
+    const cwd = this.cwd;
     try {
       for (let i = 0; i < MAX_ATTEMPTS; i++) {
         const d = i === 0 ? first : decide(c, this._ctx());
@@ -243,23 +245,8 @@ class RouterEngine {
     throw Object.assign(new Error(`${ex.provider} não executa perguntas`), { code: "config" });
   }
 
-  // Botão "Testar" do painel: uma pergunta mínima com os dados do formulário (ainda não salvos).
-  async testProvider(p) {
-    const started = Date.now();
-    try {
-      const prompt = "Responda apenas: ok";
-      const res =
-        p.api === "anthropic"
-          ? await runClaude({ prompt, model: p.model, env: anthropicEnv(p), timeoutMs: 90_000 })
-          : await runOpenAICompat({ provider: p, prompt, timeoutMs: 30_000 });
-      return { ok: true, text: res.text.slice(0, 200), ms: Date.now() - started };
-    } catch (err) {
-      return { ok: false, error: String(err.message || err) };
-    }
-  }
-
   async _runCode(c, d) {
-    const cwd = this.getConfig().router?.cwd || "";
+    const cwd = this.cwd;
     if (!d.executor) return { ok: false, decision: d, error: d.reason };
     if (d.executor.mode === "handoff") {
       return {
@@ -391,10 +378,6 @@ class RouterEngine {
     }
   }
 
-  listPending() {
-    return [...this.pending.values()].map(publicView);
-  }
-
   // Manter: as mudanças ficam no projeto, sem commit.
   keep(id) {
     const p = this.pending.get(id);
@@ -415,13 +398,21 @@ class RouterEngine {
     await git.restoreFiles(p.cwd, p.t0, p.files);
     return { ok: true, action: "discard", pending: publicView(p) };
   }
+}
 
-  async initGit() {
-    const cwd = this.getConfig().router?.cwd || "";
-    if (!cwd || !fs.existsSync(cwd)) return { ok: false, error: "Pasta do projeto inválida." };
-    await git.init(cwd);
-    return { ok: true };
+// Botão "Testar" do painel: uma pergunta mínima com os dados do formulário (ainda não salvos).
+async function testProvider(p) {
+  const started = Date.now();
+  try {
+    const prompt = "Responda apenas: ok";
+    const res =
+      p.api === "anthropic"
+        ? await runClaude({ prompt, model: p.model, env: anthropicEnv(p), timeoutMs: 90_000 })
+        : await runOpenAICompat({ provider: p, prompt, timeoutMs: 30_000 });
+    return { ok: true, text: res.text.slice(0, 200), ms: Date.now() - started };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
   }
 }
 
-module.exports = { RouterEngine };
+module.exports = { RouterEngine, testProvider };

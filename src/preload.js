@@ -29,15 +29,5 @@ contextBridge.exposeInMainWorld("pulseApi", {
   selectActiveProvider: (id) => ipcRenderer.invoke("provider:select", id),
   quitApp: () => ipcRenderer.invoke("app:quit"),
   getVersion: () => ipcRenderer.invoke("app:version"),
-  routerPreview: (text) => ipcRenderer.invoke("router:preview", text),
-  routerRun: (text) => ipcRenderer.invoke("router:run", text),
-  routerDecide: (action, id) => ipcRenderer.invoke("router:decide", { action, id }),
-  routerPending: () => ipcRenderer.invoke("router:pending"),
-  routerGitInit: () => ipcRenderer.invoke("router:git-init"),
-  testProvider: (provider) => ipcRenderer.invoke("router:test-provider", provider),
-  onRouterDecided: (cb) => {
-    const handler = (_e, data) => cb(data);
-    ipcRenderer.on("router:decided", handler);
-    return () => ipcRenderer.removeListener("router:decided", handler);
-  },
+  testProvider: (provider) => ipcRenderer.invoke("provider:test", provider),
 });

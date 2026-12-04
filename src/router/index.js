@@ -1,8 +1,9 @@
 // Porta de entrada do roteador.
 const { classify } = require("./classify");
 const { decide } = require("./policy");
-const { RouterEngine } = require("./engine");
+const { RouterEngine, testProvider } = require("./engine");
 const { QuotaCalibrator } = require("./calibrate");
+const { UsageTracker } = require("./usage");
 
 // decisão pura (sem executar), usada nos testes
 function preview(text, ctx) {
@@ -10,4 +11,4 @@ function preview(text, ctx) {
   return { input: c.text, signals: c.signals, ...decide(c, ctx) };
 }
 
-module.exports = { preview, RouterEngine, QuotaCalibrator };
+module.exports = { preview, RouterEngine, QuotaCalibrator, UsageTracker, testProvider };

@@ -7,7 +7,7 @@ const { scanAntigravity } = require("./services/antigravity");
 const { fetchClaudeUsage, getLastClaudeQuota } = require("./services/claude");
 const { startHookServer } = require("./services/hook-server");
 const { TelegramNotifier } = require("./services/telegram");
-const { RouterEngine, QuotaCalibrator } = require("./router");
+const { QuotaCalibrator, UsageTracker, testProvider } = require("./router");
 const {
   getHooksStatus,
   installAllHooks,
@@ -218,41 +218,66 @@ function togglePanel(tab = null) {
   return { open: true };
 }
 
-const routerEngine = new RouterEngine({
-  getQuotas: () => store.quotas,
-  getConfig: () => config,
-  usageFile: path.join(APP_DATA_DIR, "router-usage.json"),
-  cooldownFile: path.join(APP_DATA_DIR, "router-cooldowns.json"),
-  onClaudeTokens: (n) => calibrator.addTokens(n),
-  getCalibration: () => calibrator.ratios(),
-  // tarefas do roteador aparecem na barra/Live/Telegram pelo mesmo caminho dos hooks
-  emit: (provider, payload) => store.handleHookEvent(provider, payload),
-  // mudança de código pronta: pede Manter/Descartar no Telegram (e o painel mostra os mesmos botões)
-  onApproval: (pending) => {
-    telegram.sendApproval(pending).catch(() => {});
-    telegram.startCallbackPolling(() => routerEngine.pending.size > 0, decideRouterChange);
+// O roteador roda no terminal (bin/pulse.js). O app só lê o uso que ele grava e repassa a aprovação pelo Telegram.
+function usageSummaries() {
+  const usage = new UsageTracker(path.join(APP_DATA_DIR, "router-usage.json"));
+  const out = {};
+  for (const p of config.customProviders || []) out[p.id] = usage.summary(p.id, p.dailyLimit);
+  return out;
+}
+
+// Mudanças de código do pulse esperando Manter/Descartar. Quem aplica é o pulse; aqui só fica a decisão do Telegram.
+const APPROVAL_TTL_MS = 24 * 3_600_000; // pulse fechado sem avisar: esquece depois de um dia
+const approvals = new Map(); // id → { decision, messageId, at }
+
+function hasOpenApprovals() {
+  const now = Date.now();
+  for (const [id, a] of approvals) if (now - a.at > APPROVAL_TTL_MS) approvals.delete(id);
+  return [...approvals.values()].some((a) => !a.decision);
+}
+
+function decideFromTelegram(action, id) {
+  const a = approvals.get(id);
+  if (!a || a.decision) return { ok: false, error: "Essa mudança já foi decidida." };
+  if (action !== "keep" && action !== "discard") return { ok: false, error: "Ação desconhecida." };
+  a.decision = action;
+  return { ok: true };
+}
+
+const routerApi = {
+  context: () => ({ quotas: store.quotas }),
+  tokens: (n) => {
+    calibrator.addTokens(Number(n) || 0);
+    return { ok: true };
   },
-});
-
-async function decideRouterChange(action, id) {
-  let res;
-  if (action === "keep") res = routerEngine.keep(id);
-  else if (action === "discard") res = await routerEngine.discard(id);
-  else res = { ok: false, error: "Já decidido." };
-  if (panelWin && !panelWin.isDestroyed()) panelWin.webContents.send("router:decided", { action, id, ...res });
-  return res;
-}
-
-function routePreview(text, contextTokens = 0) {
-  return routerEngine.preview(String(text || ""), contextTokens);
-}
+  async approvalCreate(p) {
+    if (typeof p.id !== "string" || !Array.isArray(p.files)) throw new Error("mudança inválida");
+    const sent = await telegram.sendApproval(p).catch(() => null);
+    approvals.set(p.id, { decision: null, messageId: sent?.messageId || null, at: Date.now() });
+    if (sent?.ok) telegram.startCallbackPolling(hasOpenApprovals, decideFromTelegram);
+    return { ok: true, telegram: Boolean(sent?.ok) };
+  },
+  approvalGet: (id) => ({ decision: approvals.get(id)?.decision || null }),
+  // o pulse aplicou (ou desistiu): fecha a mensagem e avisa se o Descartar falhou
+  async approvalDone(id, r) {
+    const a = approvals.get(id);
+    approvals.delete(id);
+    if (!a) return { ok: true };
+    if (!a.decision) {
+      const status = r.abandoned ? "⏹ pulse fechado: mudanças ficaram" : r.action === "discard" ? "↩️ Descartado no terminal" : "✅ Mantido no terminal";
+      await telegram.markDecided(a.messageId, r.ok ? status : "⚠️ Não aplicado");
+    }
+    if (!r.ok && r.error) await telegram.sendMessage(`⚠️ Não deu para aplicar: ${String(r.error).slice(0, 300)}`).catch(() => {});
+    return { ok: true };
+  },
+};
 
 function broadcastState() {
   const payload = {
     snapshot: store.getSnapshot(),
     config,
     hooks: getHooksStatus(),
-    usage: routerEngine.usageSummaries(),
+    usage: usageSummaries(),
   };
   if (barWin && !barWin.isDestroyed()) {
     barWin.webContents.send("state:update", payload);
@@ -315,7 +340,7 @@ function setupIpc() {
     snapshot: store.getSnapshot(),
     config,
     hooks: getHooksStatus(),
-    usage: routerEngine.usageSummaries(),
+    usage: usageSummaries(),
   }));
 
   ipcMain.handle("config:get", () => config);
@@ -336,14 +361,9 @@ function setupIpc() {
     return store.getSnapshot();
   });
 
-  // clique na barra com o painel aberto sempre fecha, em qualquer zona/aba
-  ipcMain.handle("router:preview", (_e, text) => routePreview(text));
-  ipcMain.handle("router:run", (_e, text) => routerEngine.run(String(text || "")));
-  ipcMain.handle("router:decide", (_e, { action, id }) => decideRouterChange(action, id));
-  ipcMain.handle("router:pending", () => routerEngine.listPending());
-  ipcMain.handle("router:git-init", () => routerEngine.initGit());
-  ipcMain.handle("router:test-provider", (_e, provider) => routerEngine.testProvider(provider || {}));
+  ipcMain.handle("provider:test", (_e, provider) => testProvider(provider || {}));
 
+  // clique na barra com o painel aberto sempre fecha, em qualquer zona/aba
   ipcMain.handle("panel:toggle", (_e, tab) => {
     if (panelWin && !panelWin.isDestroyed() && panelWin.isVisible()) {
       panelWin.hide();
@@ -503,7 +523,7 @@ app.whenReady().then(async () => {
         }
       }
     },
-    routePreview
+    routerApi
   );
 
   await refreshAllQuotas();

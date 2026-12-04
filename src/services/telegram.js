@@ -118,6 +118,17 @@ class TelegramNotifier {
     });
   }
 
+  // Decidido no terminal: troca os botões da mensagem pelo resultado.
+  async markDecided(messageId, status) {
+    const cfg = this.getConfig().telegram || {};
+    if (!messageId || !cfg.botToken || !cfg.chatId) return;
+    await this._api("editMessageReplyMarkup", {
+      chat_id: cfg.chatId,
+      message_id: messageId,
+      reply_markup: { inline_keyboard: [[{ text: status, callback_data: "noop:0" }]] },
+    }).catch(() => {});
+  }
+
   // Escuta os botões só enquanto houver mudança pendente (long polling; para sozinho depois).
   startCallbackPolling(hasPending, onDecision) {
     if (this.polling) return;

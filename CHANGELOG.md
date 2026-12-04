@@ -2,6 +2,28 @@
 
 Mudanças de cada versão. Formato: [SemVer](https://semver.org/lang/pt-BR/). `MAIOR.MENOR.CORREÇÃO`.
 
+## [0.3.0] - 2026-12-04
+
+Roteador no terminal: o roteador sai do painel e vira o comando `pulse`, para quem usa IA pelo prompt de comando.
+
+### `pulse`
+- `pulse` sozinho abre o modo interativo: mostra a pasta, as cotas e se o app está conectado, e você digita um pedido atrás do outro
+  (`/dry`, `/cota`, `/limpar`, `/ajuda`, `/sair`).
+- `pulse "pedido"` roteia e executa na pasta atual; `pulse --dry "pedido"` só mostra a decisão.
+- Instala com `npm link` na pasta do projeto.
+- Funciona com ou sem o app aberto: com o app, a tarefa aparece na barra e os tokens do Claude entram na calibração da cota.
+
+### Aprovação pelo Telegram continua no app
+- Mudança de código do `pulse` pergunta Manter/Descartar no terminal e no Telegram ao mesmo tempo; vale a primeira resposta.
+- Decidiu no terminal: os botões do Telegram mudam para o resultado. Se o Descartar falhar, chega um aviso.
+
+### Painel
+- Sai a aba Router (o roteador agora é o `pulse`). O Pool continua mostrando o uso de cada IA.
+
+### Correções
+- Claude Code parado no prompt ("Claude is waiting for your input") aparecia como "Aprovar?" na barra e mandava aviso no
+  Telegram. Agora aparece como Livre.
+
 ## [0.2.0] - 2026-12-04
 
 Precisão: o roteador decide com números medidos, e reiniciar o app não perde o estado.

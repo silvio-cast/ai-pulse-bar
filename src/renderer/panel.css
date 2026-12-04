@@ -530,35 +530,6 @@ h1 {
 }
 
 /* Router */
-.router-input { resize: vertical; min-height: 58px; font-family: inherit; user-select: text; }
-.router-result { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-.router-result:empty { display: none; }
-.rr-row { display: flex; justify-content: space-between; gap: 10px; }
-.rr-row span { color: #94a3b8; }
-.rr-row small { color: #94a3b8; font-weight: 400; }
-.rr-row .err { color: #f87171; }
-.rr-reason { margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); color: #e2e8f0; }
-.rr-chain { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; font-size: 11px; }
-.rr-chain .ok { color: #34d399; }
-.rr-chain .no { color: #94a3b8; }
-.rr-signals { font-size: 10.5px; color: #64748b; margin-top: 2px; }
-.rr-input { color: #e2e8f0; font-style: italic; margin-bottom: 2px; }
-.rr-input small { color: #64748b; font-style: normal; margin-left: 4px; }
-.rr-reason.err { color: #f87171; }
-.router-result.flash { animation: rrFlash 0.6s ease-out; }
-@keyframes rrFlash { from { background: rgba(56, 189, 248, 0.16); } to { background: transparent; } }
-.router-answer { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(148, 163, 184, 0.14); font-size: 12px; line-height: 1.45; max-height: 210px; overflow-y: auto; user-select: text; }
-.router-answer.muted { color: #94a3b8; }
-.router-answer.err { color: #f87171; }
-.ra-meta { font-size: 10.5px; color: #64748b; margin-bottom: 4px; }
-.ra-fallback { font-size: 10.5px; color: #fbbf24; }
-.ra-text { white-space: pre-wrap; color: #e2e8f0; }
-.ra-files { font-family: Consolas, monospace; font-size: 11px; color: #cbd5e1; margin: 4px 0 6px; }
-.ra-review { white-space: pre-wrap; font-size: 11.5px; color: #fbbf24; background: rgba(251, 191, 36, 0.06); border-radius: 5px; padding: 6px 8px; margin-bottom: 6px; }
-.ra-decided { margin-top: 8px; font-weight: 600; color: #34d399; }
-.ra-decided.err { color: #f87171; font-weight: 400; }
-.router-answer { max-height: 300px; }
-/* Conexão do Roteador no formulário do Pool */
 .router-cfg { margin: 8px 0; padding: 8px 10px; border-radius: 8px; border: 1px dashed rgba(148, 163, 184, 0.22); display: flex; flex-direction: column; gap: 4px; }
 .router-cfg-title { font-size: 12px; font-weight: 600; color: #e2e8f0; }
 .router-cfg-title small { font-weight: 400; color: #64748b; }

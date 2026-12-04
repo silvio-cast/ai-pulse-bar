@@ -11,6 +11,11 @@ function basenameSafe(p) {
   return path.basename(cleaned) || cleaned;
 }
 
+// Claude Code avisa depois de ~60s parado no prompt; isso não é pedido de aprovação
+function isIdleNotice(payload) {
+  return payload.notification_type === "idle_prompt" || /waiting for your input/i.test(String(payload.message || ""));
+}
+
 function projectFromCwd(cwd) {
   if (!cwd || typeof cwd !== "string") return "Workspace";
   const cleaned = cwd.replace(/[\\/]+$/, "");
@@ -212,6 +217,10 @@ class StateStore extends EventEmitter {
       if (s.subagents === 0 && s.status === "working") {
         s.action = "Consolidando resultado...";
       }
+    } else if (hookName === "Notification" && isIdleNotice(payload)) {
+      // "Claude is waiting for your input": só está parado no prompt, não pede aprovação
+      s.status = "idle";
+      s.action = "Pronto";
     } else if (hookName === "Notification") {
       const msg = payload.message || payload.title || "Precisa de aprovação ou resposta";
       s.status = "waiting";
