@@ -35,11 +35,17 @@ class UsageTracker {
     writeJson(this.file, this.data);
   }
 
+  // app e pulse (terminal) gravam o mesmo arquivo: relê antes de mexer para um não apagar o que o outro anotou
+  _fresh() {
+    if (this.file) this.data = readJson(this.file, this.data);
+  }
+
   _p(id) {
     return (this.data[id] ||= { days: {}, learnedLimit: null, rl: null });
   }
 
   record(id, { tokens = 0, rateLimit = null } = {}, now = Date.now()) {
+    this._fresh();
     const p = this._p(id);
     const d = (p.days[dayKey(now)] ||= { req: 0, tokens: 0 });
     d.req += 1;
@@ -53,6 +59,7 @@ class UsageTracker {
   // Bateu no limite (429): se não for limite por minuto, as requisições de hoje são a cota do dia.
   hit(id, retryAfterMs = null, now = Date.now()) {
     if (retryAfterMs != null && retryAfterMs < LEARN_MIN_RETRY_MS) return;
+    this._fresh();
     const p = this._p(id);
     const req = p.days[dayKey(now)]?.req || 0;
     if (req > 0) {

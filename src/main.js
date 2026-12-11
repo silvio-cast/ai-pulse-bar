@@ -1,5 +1,6 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require("electron");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const os = require("node:os");
 const { loadConfig, saveConfig, APP_DATA_DIR } = require("./services/config");
 const { StateStore } = require("./services/state-store");
@@ -30,7 +31,11 @@ let config = loadConfig();
 const store = new StateStore();
 // mostra a última cota conhecida já na abertura, em vez de "--" até o 1º fetch
 if (getLastClaudeQuota()) store.updateQuota("claude", { ...getLastClaudeQuota(), stale: true });
-const telegram = new TelegramNotifier(() => config, path.join(APP_DATA_DIR, "telegram-alerts.json"));
+const telegram = new TelegramNotifier(
+  () => config,
+  path.join(APP_DATA_DIR, "telegram-alerts.json"),
+  new UsageTracker(path.join(APP_DATA_DIR, "router-usage.json"))
+);
 const calibrator = new QuotaCalibrator({
   file: path.join(APP_DATA_DIR, "quota-calibration.json"),
   projectsDir: path.join(os.homedir(), ".claude", "projects"),
@@ -230,13 +235,27 @@ function usageSummaries() {
 const APPROVAL_TTL_MS = 24 * 3_600_000; // pulse fechado sem avisar: esquece depois de um dia
 const approvals = new Map(); // id → { decision, messageId, at }
 
-function hasOpenApprovals() {
-  const now = Date.now();
-  for (const [id, a] of approvals) if (now - a.at > APPROVAL_TTL_MS) approvals.delete(id);
-  return [...approvals.values()].some((a) => !a.decision);
-}
+// Permissões do Claude Code esperando Permitir/Negar: o hook fica pendurado até o clique ou o prazo.
+const permissions = new Map(); // id → { resolve, timer, messageId }
 
-function decideFromTelegram(action, id) {
+function decideFromTelegram(action, id, qi, oi) {
+  if (action === "ask") {
+    const q = permissions.get(`${id}.${qi}`);
+    if (!q) return { ok: false, error: "Essa pergunta já expirou ou foi respondida." };
+    clearTimeout(q.timer);
+    permissions.delete(`${id}.${qi}`);
+    q.resolve(oi);
+    return { ok: true, label: oi === "t" ? "💻 Respondida no terminal" : `✅ ${q.labels[Number(oi)] || "Respondida"}` };
+  }
+  if (action === "perm_allow" || action === "perm_deny") {
+    const perm = permissions.get(id);
+    if (!perm) return { ok: false, error: "Essa permissão já expirou ou foi decidida." };
+    clearTimeout(perm.timer);
+    permissions.delete(id);
+    const allow = action === "perm_allow";
+    perm.resolve({ behavior: allow ? "allow" : "deny" });
+    return { ok: true, label: allow ? "✅ Permitido" : "⛔ Negado" };
+  }
   const a = approvals.get(id);
   if (!a || a.decision) return { ok: false, error: "Essa mudança já foi decidida." };
   if (action !== "keep" && action !== "discard") return { ok: false, error: "Ação desconhecida." };
@@ -244,7 +263,52 @@ function decideFromTelegram(action, id) {
   return { ok: true };
 }
 
+// Perguntas de múltipla escolha do Claude Code (AskUserQuestion), uma mensagem com botões por pergunta.
+// shortcut: multiSelect e resposta em texto livre ("Other") não passam pelo Telegram; caem no terminal.
+async function askQuestions(p, id, cfg) {
+  const qs = p.tool_input?.questions;
+  if (!Array.isArray(qs) || !qs.length || qs.some((q) => q.multiSelect || !q.options?.length)) return {};
+  const deadline = Date.now() + Math.min(600, Math.max(30, Number(cfg.questionWaitSecs ?? 300))) * 1000;
+  const answers = {};
+  for (let i = 0; i < qs.length; i++) {
+    const sent = await telegram.sendQuestion(id, i, qs[i], qs.length).catch(() => null);
+    if (!sent?.ok) return {};
+    const choice = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        permissions.delete(`${id}.${i}`);
+        resolve(null);
+      }, Math.max(1000, deadline - Date.now()));
+      permissions.set(`${id}.${i}`, { resolve, timer, labels: qs[i].options.map((o) => o.label) });
+    });
+    const picked = choice === null || choice === "t" ? null : qs[i].options[Number(choice)];
+    if (!picked) {
+      if (choice === null) await telegram.markDecided(sent.messageId, "⌛ Sem resposta: responda no terminal");
+      return {}; // terminal responde
+    }
+    answers[qs[i].question] = picked.label;
+  }
+  return { behavior: "allow", updatedInput: { ...p.tool_input, answers } };
+}
+
 const routerApi = {
+  async permissionAsk(p) {
+    const cfg = config.telegram || {};
+    if (!cfg.enabled || cfg.remotePermissions === false) return {};
+    const id = crypto.randomBytes(5).toString("hex");
+    if (p.tool_name === "AskUserQuestion") return askQuestions(p, id, cfg);
+    const sent = await telegram.sendPermission({ ...p, id }).catch(() => null);
+    if (!sent?.ok) return {};
+    // prazo curto: o hook segura o diálogo do terminal enquanto espera
+    const waitMs = Math.min(35, Math.max(5, Number(cfg.permissionWaitSecs ?? 30))) * 1000;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        permissions.delete(id);
+        telegram.markDecided(sent.messageId, "⌛ Sem resposta: decida no terminal");
+        resolve({});
+      }, waitMs);
+      permissions.set(id, { resolve, timer });
+    });
+  },
   context: () => ({ quotas: store.quotas }),
   tokens: (n) => {
     calibrator.addTokens(Number(n) || 0);
@@ -254,7 +318,6 @@ const routerApi = {
     if (typeof p.id !== "string" || !Array.isArray(p.files)) throw new Error("mudança inválida");
     const sent = await telegram.sendApproval(p).catch(() => null);
     approvals.set(p.id, { decision: null, messageId: sent?.messageId || null, at: Date.now() });
-    if (sent?.ok) telegram.startCallbackPolling(hasOpenApprovals, decideFromTelegram);
     return { ok: true, telegram: Boolean(sent?.ok) };
   },
   approvalGet: (id) => ({ decision: approvals.get(id)?.decision || null }),
@@ -503,6 +566,8 @@ app.whenReady().then(async () => {
       telegram.checkQuotaWarning(provider, quota).catch(() => {});
     }
   });
+
+  telegram.startPolling(decideFromTelegram);
 
   hookServer = startHookServer(
     config.hookPort,

@@ -81,7 +81,10 @@ function installClaudeHooks(port = 47891) {
     settings.hooks = {};
   }
 
+  // PermissionRequest espera a resposta do Telegram (permissão ~30s, pergunta até 10min), então precisa de timeout maior
+  const permHandler = { ...handler, timeout: 660 };
   const events = [
+    { name: "PermissionRequest", matcher: "*", handler: permHandler },
     { name: "UserPromptSubmit", matcher: null },
     { name: "PreToolUse", matcher: "*" },
     { name: "PostToolUse", matcher: "*" },
@@ -91,7 +94,7 @@ function installClaudeHooks(port = 47891) {
     { name: "Stop", matcher: null },
   ];
 
-  for (const { name, matcher } of events) {
+  for (const { name, matcher, handler: h = handler } of events) {
     const existing = Array.isArray(settings.hooks[name]) ? settings.hooks[name] : [];
     const cleaned = existing.filter(
       (entry) =>
@@ -100,7 +103,7 @@ function installClaudeHooks(port = 47891) {
           entry.hooks.some((h) => String(h.command || "").includes(HOOK_MARKER))
         )
     );
-    const entry = matcher ? { matcher, hooks: [handler] } : { hooks: [handler] };
+    const entry = matcher ? { matcher, hooks: [h] } : { hooks: [h] };
     cleaned.push(entry);
     settings.hooks[name] = cleaned;
   }

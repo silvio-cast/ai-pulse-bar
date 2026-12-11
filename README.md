@@ -1,6 +1,6 @@
 # AI Pulse Bar
 
-Barra fininha na barra de tarefas do Windows que mostra, ao vivo, o que o **Claude Code** e o **Antigravity** estão fazendo e quanto resta das cotas. Inclui o **`pulse`**, um roteador de IAs para o terminal que escolhe o modelo certo para cada pedido, com aprovação pelo **Telegram**.
+Barra fininha na barra de tarefas do Windows que mostra, ao vivo, o que o **Claude Code** e o **Antigravity** estão fazendo e quanto resta das cotas. Inclui o **`pulse`**, um roteador de IAs para o terminal que escolhe o modelo certo para cada pedido, com aprovação pelo **Telegram**, que também responde com as IAs free e decide permissões do Claude Code.
 
 ## O que faz
 
@@ -8,7 +8,7 @@ Barra fininha na barra de tarefas do Windows que mostra, ao vivo, o que o **Clau
 - **Painel** (clique na barra):
   - **Pool de IAs:** cadastre IAs grátis ou pagas (Groq, Gemini, NVIDIA, OpenRouter, DeepSeek...) com chave própria e teste a conexão.
   - **Ao Vivo:** sessões e ferramentas em uso.
-  - **Telegram & Config:** alertas de cota (5h e semanal) e aprovação das mudanças de código do `pulse` por botão (✅ Manter / ↩️ Descartar).
+  - **Telegram & Config:** alertas de cota (5h e semanal), aviso de "terminou" com resumo e aprovação por botão. Veja [Telegram](#telegram).
 
 ## Roteador no terminal (`pulse`)
 
@@ -28,6 +28,20 @@ pulse --dry "pedido"                     # só mostra quem executaria
 - Ao fim de uma tarefa de código, pergunta Manter/Descartar no terminal. Com o app aberto, a pergunta também chega no Telegram e vale a que você responder primeiro.
 
 O app da barra é opcional para o `pulse`: sem ele, a cota do Claude é lida direto e a aprovação fica só no terminal.
+
+## Telegram
+
+Configure o Bot Token e o Chat ID em **Telegram & Config**. Só o chat configurado é atendido.
+
+- **Aviso de "terminou":** traz o que o agente respondeu. Respostas longas são resumidas por uma IA free do Pool; as curtas vão inteiras.
+- **`/ask pergunta`:** pergunta a uma IA free e a resposta volta no chat. `/ia` mostra qual responde e `/ia groq` (ou `/ia auto`) troca. Texto solto é ignorado, para não gastar cota sem querer.
+- **Permissões do Claude Code:** pedido de comando ou edição chega com ✅ Permitir / ⛔ Negar. Sem resposta em 30 s, segue no terminal.
+- **Perguntas do Claude Code:** múltipla escolha chega com um botão por opção (5 min para responder). Seleção múltipla e texto livre ficam no terminal.
+- **Mudanças do `pulse`:** ✅ Manter / ↩️ Descartar, como antes.
+
+Opções em `config.json` (seção `telegram`): `summarizeReply`, `permissionWaitSecs`, `questionWaitSecs`, `remotePermissions` (`false` desliga permissões e perguntas), `notifyOnDone`, `minDurationSecs`.
+
+Quem controla o seu chat do Telegram passa a aprovar comandos no seu PC: mantenha o bot privado e fora de grupos. Se outro programa ler o mesmo bot, um dos dois falha. Para limpar o histórico, use o auto-apagar do próprio Telegram.
 
 ## Segurança
 
@@ -57,7 +71,7 @@ Para ter o comando `pulse` em qualquer pasta, rode uma vez dentro da pasta do pr
 npm link
 ```
 
-Na primeira execução, os hooks do Claude Code (`~/.claude/settings.json`) e do Antigravity (`~/.gemini/config/hooks.json`) são instalados sozinhos. Para reinstalar, use **Telegram & Config → Reinstalar Hooks**.
+Na primeira execução, os hooks do Claude Code (`~/.claude/settings.json`) e do Antigravity (`~/.gemini/config/hooks.json`) são instalados sozinhos. Para reinstalar (necessário ao atualizar para a 0.4.0, por causa do hook de permissão), use **Telegram & Config → Reinstalar Hooks**.
 
 Para iniciar com o Windows, ative a opção no painel. Para reiniciar o app, dê dois cliques em `Iniciar-AI-Pulse.bat`. Ele fecha só esta instância; os outros apps continuam abertos.
 

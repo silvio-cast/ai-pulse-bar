@@ -255,6 +255,8 @@ class StateStore extends EventEmitter {
         session: { ...s },
         durationSecs,
         error: payload.error || "",
+        lastMessage: payload.last_assistant_message || payload.lastAssistantMessage || "",
+        transcriptPath: payload.transcript_path || "",
       });
     }
 

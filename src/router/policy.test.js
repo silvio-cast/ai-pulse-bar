@@ -270,3 +270,53 @@ test("aviso de 'parado no prompt' do Claude Code não vira pedido de aprovação
   assert.equal(st.s2, "waiting");
   assert.equal(notified, 1);
 });
+
+test("telegram: /ia e /ask só com comando, e botões de pergunta cabem no limite do Telegram", async () => {
+  const { TelegramNotifier } = require("../services/telegram");
+  const cfg = { customProviders: [{ id: "groq", name: "Groq", apiKey: "k" }, { id: "x", name: "X" }] };
+  const t = new TelegramNotifier(() => ({ telegram: {}, ...cfg }));
+  assert.match(await t.handleCommand("/ia"), /groq/);
+  assert.doesNotMatch(await t.handleCommand("/ia"), /, x/); // sem chave não aparece
+  assert.match(await t.handleCommand("/ia nada"), /desconhecida/);
+  await t.handleCommand("/ia groq");
+  assert.equal(t.askProvider, "groq");
+  t.askFree = async () => ({ text: "**oi** `x`", name: "Groq" });
+  assert.match(await t.handleCommand("/ask@meubot teste"), /<b>oi<\/b> <code>x<\/code>/);
+  assert.match(await t.handleCommand("/ask"), /Use: \/ask/);
+  let sent;
+  t.sendMessage = async (text, a, b, extra) => (sent = extra);
+  await t.sendQuestion("abcdef0123", 0, { question: "Q?", options: [{ label: "A" }, { label: "B" }] }, 1);
+  for (const row of sent.reply_markup.inline_keyboard) assert.ok(Buffer.byteLength(row[0].callback_data) <= 64);
+});
+
+test("uso das IAs free: resumo/ask do Telegram contam, e dois processos não se apagam", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { UsageTracker } = require("./usage");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "usage-")), "u.json");
+  const app = new UsageTracker(file);
+  const pulse = new UsageTracker(file); // outro processo, com cópia própria na memória
+  app.record("groq", { tokens: 100 });
+  pulse.record("groq", { tokens: 50 });
+  assert.equal(new UsageTracker(file).summary("groq").todayReq, 2);
+  assert.equal(new UsageTracker(file).summary("groq").todayTokens, 150);
+
+  const { TelegramNotifier } = require("../services/telegram");
+  const t = new TelegramNotifier(() => ({ customProviders: [{ id: "groq", apiKey: "k", baseUrl: "http://x", model: "m" }] }), null, app);
+  const realFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Map(),
+    json: async () => ({ choices: [{ message: { content: "oi" } }], usage: { prompt_tokens: 7, completion_tokens: 3 } }),
+  });
+  try {
+    await t.askFree("oi");
+  } finally {
+    global.fetch = realFetch;
+  }
+  const s = new UsageTracker(file).summary("groq");
+  assert.equal(s.todayReq, 3);
+  assert.equal(s.todayTokens, 160);
+});

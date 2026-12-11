@@ -53,6 +53,7 @@ function startHookServer(port, onEvent, onCommand, routerApi) {
         return readJsonBody(req, 256 * 1024, async (body) => {
           if (!body) return send(res, 400, { error: "JSON inválido" });
           try {
+            if (req.url === "/router/permission") return send(res, 200, await routerApi.permissionAsk(body));
             if (req.url === "/router/tokens") return send(res, 200, routerApi.tokens(body.tokens));
             if (req.url === "/router/approval") return send(res, 200, await routerApi.approvalCreate(body));
             if (m && m[2]) return send(res, 200, await routerApi.approvalDone(m[1], body));

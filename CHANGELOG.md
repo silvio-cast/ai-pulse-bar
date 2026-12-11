@@ -2,6 +2,30 @@
 
 Mudanças de cada versão. Formato: [SemVer](https://semver.org/lang/pt-BR/). `MAIOR.MENOR.CORREÇÃO`.
 
+## [0.4.0] - 2026-12-11
+
+Telegram de verdade: o aviso de "terminou" traz o que o agente respondeu, as IAs free respondem pelo bot e dá para decidir permissões e perguntas do Claude Code de longe.
+
+### Aviso de "terminou" com resumo
+- A mensagem passa a trazer a resposta do agente. Resposta longa (600 caracteres ou mais) é resumida por uma IA free do Pool (a primeira com chave que responder); resposta curta vai como está.
+- O resumo só usa o que está no texto, em lista, com `código` e **negrito** formatados. Sem IA free disponível, vai o começo da resposta.
+- O prompt no cabeçalho vira uma linha só e perde as tags de colagem.
+- Desligue o resumo com `telegram.summarizeReply: false`.
+
+### IAs free pelo bot
+- `/ask pergunta` envia para uma IA free e devolve a resposta. `/ia` mostra qual responde; `/ia groq` escolhe; `/ia auto` volta ao automático.
+- Texto solto é ignorado. Só o chat configurado manda comandos; o resto é ignorado.
+- Resumos e `/ask` entram na contagem de uso do Pool (requisições, tokens e limite do dia).
+
+### Permissões e perguntas do Claude Code
+- Pedido de permissão (rodar comando, editar arquivo) chega com ✅ Permitir / ⛔ Negar. Sem resposta em 30 s (`telegram.permissionWaitSecs`), segue no terminal.
+- Pergunta de múltipla escolha chega com um botão por opção, uma mensagem por pergunta. Prazo de 5 min (`telegram.questionWaitSecs`). Seleção múltipla e resposta em texto livre continuam no terminal.
+- Desligue com `telegram.remotePermissions: false`. Precisa reinstalar os hooks (**Telegram & Config → Reinstalar Hooks**) para entrar o `PermissionRequest`.
+- O app agora escuta o bot o tempo todo (antes só com aprovação pendente). Comandos e botões antigos, de quando o app estava fechado, são descartados ao abrir.
+
+### Correções
+- Uso das IAs free: app e `pulse` gravavam o mesmo `router-usage.json` e um apagava o que o outro tinha anotado. Agora o arquivo é relido antes de cada gravação.
+
 ## [0.3.0] - 2026-12-04
 
 Roteador no terminal: o roteador sai do painel e vira o comando `pulse`, para quem usa IA pelo prompt de comando.

@@ -1,4 +1,6 @@
+const fs = require("node:fs");
 const { readJson, writeJson } = require("../router/json-file");
+const { runOpenAICompat } = require("../router/providers/openai-compat");
 
 function escapeHtml(str) {
   return String(str || "")
@@ -15,11 +17,56 @@ function formatDuration(secs) {
   return rem > 0 ? `${m}m ${rem}s` : `${m}m`;
 }
 
+// Última resposta do assistente no transcript .jsonl (só o final do arquivo, que pode ser grande).
+function lastAssistantText(file) {
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const size = fs.fstatSync(fd).size;
+      const len = Math.min(size, 512 * 1024);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      const lines = buf.toString("utf8").split("\n").reverse();
+      for (const line of lines) {
+        let o;
+        try { o = JSON.parse(line); } catch { continue; }
+        if (o.type !== "assistant") continue;
+        const text = (o.message?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+        if (text) return text;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    // sem transcript: segue sem resumo
+  }
+  return "";
+}
+
+// Markdown simples da IA → HTML do Telegram: `código`, **negrito** e "- item" viram bullets com respiro.
+function mdToHtml(text) {
+  return escapeHtml(text)
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+    .replace(/^\s*[-*•]\s+/gm, "▫️ ")
+    .replace(/\n+/g, "\n\n");
+}
+
+const SHORT_REPLY = 600; // abaixo disso a resposta vai sem resumir
+
+// Corta no último item/linha inteira em vez de no meio da frase.
+function cut(text, max) {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  return head.slice(0, Math.max(head.lastIndexOf("\n"), max / 2)).trimEnd() + "\n…";
+}
+
 class TelegramNotifier {
-  constructor(getConfig, stateFile = null) {
+  constructor(getConfig, stateFile = null, usage = null) {
     this.getConfig = getConfig;
     this.lastSentByKey = new Map();
     this.stateFile = stateFile;
+    this.usage = usage; // contador de uso das IAs free (o mesmo do roteador)
     // janela já avisada → quando ela reseta (s); fica em arquivo para o reinício não repetir o alerta
     this.quotaWarned = readJson(stateFile, {});
   }
@@ -30,6 +77,54 @@ class TelegramNotifier {
     if (provider === "antigravity") return "🔵 Antigravity";
     const p = (this.getConfig().customProviders || []).find((x) => x.id === provider);
     return `🟢 ${escapeHtml(p?.name || provider)}`;
+  }
+
+  // Pergunta a uma IA free cadastrada (com chave, API OpenAI-compat): a preferida primeiro, depois as outras. Falhou tudo → null.
+  async askFree(prompt, preferId = null, timeoutMs = 20_000) {
+    const all = (this.getConfig().customProviders || []).filter((p) => p.apiKey && p.api !== "anthropic");
+    const providers = [...all.filter((p) => p.id === preferId), ...all.filter((p) => p.id !== preferId)];
+    for (const provider of providers) {
+      try {
+        const r = await runOpenAICompat({ provider, prompt, timeoutMs });
+        this.usage?.record(provider.id, { tokens: (r.usage?.input || 0) + (r.usage?.output || 0), rateLimit: r.rateLimit });
+        if (r.text.trim()) return { text: r.text.trim(), name: provider.name || provider.id };
+      } catch (err) {
+        if (err.code === "rate_limit") this.usage?.hit(provider.id, err.retryAfterMs ?? null);
+        // tenta a próxima IA free
+      }
+    }
+    return null;
+  }
+
+  async summarize(text) {
+    const prompt =
+      "Resuma em português o texto abaixo, escrito por um assistente de código, em uma lista de 5 a 8 itens curtos. " +
+      "Cubra o que mudou ou foi explicado, onde (arquivos/trechos), riscos e pendências. " +
+      "Use SOMENTE o que está no texto: nunca invente testes, verificações ou resultados que ele não cite; " +
+      "se algo não foi dito, não mencione. Sem introdução, só a lista.\n\n" + text.slice(-6000);
+    return (await this.askFree(prompt))?.text || null;
+  }
+
+  // Comandos do chat configurado: /ask <pergunta> e /ia [id]. Devolve o texto (HTML) da resposta.
+  // shortcut: sem memória de conversa e a IA escolhida em /ia some ao reiniciar; /ask não entra no contador de uso do roteador.
+  async handleCommand(text) {
+    const [cmd, ...rest] = String(text).trim().split(/\s+/);
+    const arg = rest.join(" ");
+    const name = cmd.toLowerCase().replace(/@\w+$/, "");
+    const free = (this.getConfig().customProviders || []).filter((p) => p.apiKey && p.api !== "anthropic");
+    if (name === "/ia") {
+      if (arg && free.some((p) => p.id === arg)) this.askProvider = arg;
+      else if (arg === "auto") this.askProvider = null;
+      else if (arg) return `IA desconhecida. Use: ${free.map((p) => p.id).join(", ") || "(nenhuma com chave)"} ou auto.`;
+      return `🤖 IA do /ask: <b>${escapeHtml(this.askProvider || "automática")}</b>\nDisponíveis: ${free.map((p) => escapeHtml(p.id)).join(", ") || "nenhuma com chave"}`;
+    }
+    if (name === "/ask") {
+      if (!arg) return "Use: /ask sua pergunta";
+      const r = await this.askFree(arg.slice(0, 6000), this.askProvider, 60_000);
+      if (!r) return "⚠️ Nenhuma IA free respondeu (sem chave cadastrada, limite ou erro).";
+      return `🟢 <b>${escapeHtml(r.name)}</b>\n\n${mdToHtml(cut(r.text, 3500))}`;
+    }
+    return "Comandos:\n/ask pergunta — pergunta a uma IA free\n/ia [id|auto] — escolhe qual IA free responde";
   }
 
   async sendMessage(text, overrideToken = null, overrideChatId = null, extra = {}) {
@@ -118,6 +213,39 @@ class TelegramNotifier {
     });
   }
 
+  // Claude Code pedindo permissão: ferramenta + o que ela vai fazer, com Permitir/Negar.
+  async sendPermission(p) {
+    const input = p.tool_input || {};
+    const detail = String(input.command || input.file_path || input.url || input.pattern || JSON.stringify(input));
+    const project = escapeHtml(String(p.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "Workspace");
+    const text =
+      `🔐 <b>Claude Code pede permissão</b>\n` +
+      `📁 <b>Projeto:</b> ${project}\n` +
+      `🛠 <b>${escapeHtml(p.tool_name || "ferramenta")}</b>\n` +
+      `<code>${escapeHtml(detail.slice(0, 800))}</code>`;
+    return this.sendMessage(text, null, null, {
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "✅ Permitir", callback_data: `perm_allow:${p.id}` },
+            { text: "⛔ Negar", callback_data: `perm_deny:${p.id}` },
+          ],
+        ],
+      },
+    });
+  }
+
+  // Uma pergunta do AskUserQuestion: opções como botões (a descrição vai no texto) + saída para o terminal.
+  async sendQuestion(id, i, q, total) {
+    const opts = q.options.map((o, n) => `${n + 1}. <b>${escapeHtml(o.label)}</b>${o.description ? ` — ${escapeHtml(o.description)}` : ""}`);
+    const text =
+      `❓ <b>Claude Code pergunta</b>${total > 1 ? ` (${i + 1}/${total})` : ""}\n` +
+      `${q.header ? `🏷 ${escapeHtml(q.header)}\n` : ""}\n<b>${escapeHtml(q.question)}</b>\n\n${opts.join("\n")}`;
+    const rows = q.options.map((o, n) => [{ text: `${n + 1}. ${String(o.label).slice(0, 50)}`, callback_data: `ask:${id}:${i}:${n}` }]);
+    rows.push([{ text: "💻 Responder no terminal", callback_data: `ask:${id}:${i}:t` }]);
+    return this.sendMessage(text.slice(0, 4000), null, null, { reply_markup: { inline_keyboard: rows } });
+  }
+
   // Decidido no terminal: troca os botões da mensagem pelo resultado.
   async markDecided(messageId, status) {
     const cfg = this.getConfig().telegram || {};
@@ -129,62 +257,80 @@ class TelegramNotifier {
     }).catch(() => {});
   }
 
-  // Escuta os botões só enquanto houver mudança pendente (long polling; para sozinho depois).
-  startCallbackPolling(hasPending, onDecision) {
+  // Escuta botões e comandos do chat configurado enquanto o app roda (long polling).
+  startPolling(onDecision) {
     if (this.polling) return;
     this.polling = true;
-    const loop = async () => {
-      try {
-        while (hasPending()) {
-          const cfg = this.getConfig().telegram || {};
-          if (!cfg.enabled || !cfg.botToken || !cfg.chatId) break;
-          let json;
-          try {
-            json = await this._api(
-              "getUpdates",
-              { offset: this.updateOffset, timeout: 25, allowed_updates: ["callback_query"] },
-              35_000
-            );
-          } catch {
-            await new Promise((r) => setTimeout(r, 5_000));
-            continue;
-          }
-          for (const u of json.result || []) {
-            this.updateOffset = u.update_id + 1;
-            const cq = u.callback_query;
-            if (!cq) continue;
-            // só aceita cliques do chat configurado
-            if (String(cq.message?.chat?.id) !== String(cfg.chatId)) {
-              await this._api("answerCallbackQuery", { callback_query_id: cq.id, text: "Não autorizado" }).catch(() => {});
-              continue;
-            }
-            const [action, id] = String(cq.data || "").split(":");
-            let res;
-            try {
-              res = await onDecision(action, id);
-            } catch (err) {
-              res = { ok: false, error: String(err.message || err) };
-            }
-            const status = res.ok
-              ? action === "keep"
-                ? "✅ Mantido (sem commit)"
-                : "↩️ Descartado: arquivos restaurados"
-              : `⚠️ ${res.error}`;
-            await this._api("answerCallbackQuery", { callback_query_id: cq.id, text: status.slice(0, 190) }).catch(() => {});
-            if (res.ok) {
-              await this._api("editMessageReplyMarkup", {
-                chat_id: cq.message.chat.id,
-                message_id: cq.message.message_id,
-                reply_markup: { inline_keyboard: [[{ text: status, callback_data: "noop:0" }]] },
-              }).catch(() => {});
-            }
-          }
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      let first = true;
+      for (;;) {
+        const cfg = this.getConfig().telegram || {};
+        if (!cfg.enabled || !cfg.botToken || !cfg.chatId) {
+          first = true;
+          await sleep(10_000);
+          continue;
         }
-      } finally {
-        this.polling = false;
+        let json;
+        try {
+          // 1ª volta: pula o que ficou parado com o app fechado (não executa comando velho)
+          json = await this._api(
+            "getUpdates",
+            first
+              ? { offset: -1, timeout: 0 }
+              : { offset: this.updateOffset, timeout: 25, allowed_updates: ["callback_query", "message"] },
+            35_000
+          );
+        } catch {
+          await sleep(5_000);
+          continue;
+        }
+        if (!json.ok) {
+          await sleep(5_000); // ex.: 409 (outro app lendo o mesmo bot)
+          continue;
+        }
+        first = false;
+        for (const u of json.result || []) {
+          this.updateOffset = u.update_id + 1;
+          if (u.message) await this._onMessage(u.message, cfg).catch(() => {});
+          if (u.callback_query) await this._onCallback(u.callback_query, cfg, onDecision).catch(() => {});
+        }
       }
-    };
-    loop();
+    })();
+  }
+
+  async _onMessage(msg, cfg) {
+    // só o chat configurado manda comando
+    if (String(msg.chat?.id) !== String(cfg.chatId) || !String(msg.text || "").startsWith("/")) return;
+    if (cfg.chatCommands === false) return;
+    const reply = await this.handleCommand(msg.text).catch((e) => `⚠️ ${escapeHtml(String(e.message || e))}`);
+    await this.sendMessage(reply);
+  }
+
+  async _onCallback(cq, cfg, onDecision) {
+    // só aceita cliques do chat configurado
+    if (String(cq.message?.chat?.id) !== String(cfg.chatId)) {
+      await this._api("answerCallbackQuery", { callback_query_id: cq.id, text: "Não autorizado" }).catch(() => {});
+      return;
+    }
+    const [action, id, ...rest] = String(cq.data || "").split(":");
+    let res;
+    try {
+      res = await onDecision(action, id, ...rest);
+    } catch (err) {
+      res = { ok: false, error: String(err.message || err) };
+    }
+    const status = res.ok
+      ? res.label || (action === "keep" ? "✅ Mantido (sem commit)" : "↩️ Descartado: arquivos restaurados")
+      : `⚠️ ${res.error}`;
+    await this._api("answerCallbackQuery", { callback_query_id: cq.id, text: status.slice(0, 190) }).catch(() => {});
+    if (res.ok) {
+      await this._api("editMessageReplyMarkup", {
+        chat_id: cq.message.chat.id,
+        message_id: cq.message.message_id,
+        reply_markup: { inline_keyboard: [[{ text: status, callback_data: "noop:0" }]] },
+      }).catch(() => {});
+    }
   }
 
   async detectChatId(botToken) {
@@ -258,9 +404,19 @@ class TelegramNotifier {
       if (ev.durationSecs > 0) lines.push(`⏱ <b>Duração:</b> ${formatDuration(ev.durationSecs)}`);
       if (ev.session?.model) lines.push(`🤖 <b>Modelo:</b> ${escapeHtml(ev.session.model)}`);
       if (ev.session?.lastPrompt) {
-        lines.push(`📝 <i>"${escapeHtml(ev.session.lastPrompt.slice(0, 90))}"</i>`);
+        const prompt = ev.session.lastPrompt.replace(/<\/?pasted_content[^>]*>/g, "").replace(/\s+/g, " ").trim();
+        lines.push(`📝 <i>"${escapeHtml(prompt.slice(0, 90))}"</i>`);
       }
       if (ev.error) lines.push(`⚠️ ${escapeHtml(String(ev.error).slice(0, 140))}`);
+      if (ev.kind === "done" && cfg.summarizeReply !== false) {
+        const reply = ev.lastMessage || (ev.transcriptPath ? lastAssistantText(ev.transcriptPath) : "");
+        if (reply) {
+          // resposta curta: o original já é o resumo, e a IA free só distorce
+          const summary = reply.length < SHORT_REPLY ? null : await this.summarize(reply);
+          // curta ou sem IA free disponível: manda a resposta crua
+          lines.push(`\n💡 <b>${summary ? "Resumo" : "Resposta"}</b>\n\n${mdToHtml(cut(summary || reply, 2800))}`);
+        }
+      }
       await this.sendMessage(lines.join("\n"));
     }
   }
