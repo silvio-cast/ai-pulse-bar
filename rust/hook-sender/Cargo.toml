@@ -1,0 +1,19 @@
+[package]
+name = "aipulse-hook-sender"
+version = "0.4.0"
+edition = "2021"
+description = "Ponte rápida entre os hooks do Claude Code/Antigravity e o AI Pulse Bar"
+
+# o nome do executável precisa conter "ai-pulse-bar": é o marcador que o instalador de hooks reconhece
+[[bin]]
+name = "ai-pulse-bar-hook"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+aipulse-core = { path = "../core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+axum = "0.8"
+tempfile = "3"

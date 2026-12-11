@@ -1,5 +1,5 @@
-//! Núcleo do AI Pulse Bar em Rust (fase 1): estado, servidor de hooks, Telegram, uso das IAs free.
-//! Sem janela e sem binário: a casca (Tauri) entra na fase 2.
+//! Núcleo do AI Pulse Bar em Rust (fases 1 e 2): estado, hooks, Telegram, cotas, calibração, instalador de hooks.
+//! Sem janela: a casca (Tauri) entra na fase 3.
 
 pub mod config;
 pub mod json_file;
@@ -10,5 +10,9 @@ pub mod state_store;
 pub mod telegram;
 pub mod decisions;
 pub mod hook_server;
+pub mod claude;
+pub mod antigravity;
+pub mod calibrate;
+pub mod hooks_installer;
 pub mod core;
 pub use core::Core;
