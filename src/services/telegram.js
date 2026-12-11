@@ -289,7 +289,13 @@ class TelegramNotifier {
           await sleep(5_000); // ex.: 409 (outro app lendo o mesmo bot)
           continue;
         }
-        first = false;
+        if (first) {
+          // 1ª volta: só marca o ponto de partida (o -1 devolve a última pendente, que NÃO deve ser executada)
+          first = false;
+          const last = (json.result || []).at(-1);
+          if (last) this.updateOffset = last.update_id + 1;
+          continue;
+        }
         for (const u of json.result || []) {
           this.updateOffset = u.update_id + 1;
           if (u.message) await this._onMessage(u.message, cfg).catch(() => {});
