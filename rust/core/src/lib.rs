@@ -14,5 +14,6 @@ pub mod claude;
 pub mod antigravity;
 pub mod calibrate;
 pub mod hooks_installer;
+pub mod layout;
 pub mod core;
 pub use core::Core;

@@ -7,8 +7,8 @@ A interface atual (`src/renderer/*.html|js`) é reaproveitada. O app Node contin
 |------|----------|--------|
 | 1 | Núcleo: config, estado das sessões, servidor de hooks, Telegram (avisos, resumo, `/ask`, permissões, perguntas), decisões, uso das IAs free | **feita** |
 | 2 | Cotas e hooks no núcleo: leitura da cota do Claude e do Antigravity, calibração, instalador de hooks, `hook-sender` em Rust, temporizadores | **feita** |
-| 3 | Casca Tauri: barra, painel, bandeja, IPC. **Corrigir a barra que sai do lugar (fica acima da barra de tarefas) e deixar as bordas arredondadas** | próxima |
-| 4 | Roteador (classify, policy, engine, git, claude-cli, sensitive) e o comando `pulse` em Rust | |
+| 3 | Casca Tauri: barra, painel, bandeja, IPC. **Corrigir a barra que sai do lugar (fica acima da barra de tarefas) e deixar as bordas arredondadas** | **feita** |
+| 4 | Roteador (classify, policy, engine, git, claude-cli, sensitive) e o comando `pulse` em Rust | próxima |
 | 5 | Empacotar: instalador/`.exe` portátil, zip, README, release | |
 
 ## Estado depois da fase 1
@@ -47,6 +47,37 @@ Workspace com 2 crates: `core` (biblioteca `aipulse-core`) e `hook-sender` (bin�
 Como a casca usa: `Core::new(&app_data_dir(), None)`, `start_background()`, `start_pollers()`, `start_telegram_polling()`, `start_hook_server(config.hookPort, on_command)`;
 hooks pelo `HooksInstaller::for_current_user()` (o `ai-pulse-bar-hook.exe` tem de ficar **ao lado do executável do app**).
 `Core::new` aponta para `~/.claude` e `~/.gemini` reais, mas **nada lê enquanto não chamar `start_pollers()`**; testes usam `with_sources` com pasta temporária.
+
+## Estado depois da fase 3
+
+Workspace com 3 crates: `core`, `hook-sender` e **`app`** (casca Tauri 2, binário `ai-pulse-bar.exe`). Teste: `cd rust && cargo test` = **71 testes** (57 anteriores + 13 de `layout` + 1 de `autostart`); `cargo clippy --all-targets` limpo; `npm test` = 20.
+Rodar: `cargo build --workspace` (gera também o `ai-pulse-bar-hook.exe`) e abrir `rust/target/debug/ai-pulse-bar.exe` **com o app Node fechado**. 1ª compilação do Tauri ~5 min.
+
+| Peça | O que faz |
+|------|-----------|
+| `core/src/layout.rs` | **Correção da barra fora do lugar.** Função pura em pixels físicos: monitor + área de trabalho + escala + posição salva → retângulo. Deduz o lado da barra de tarefas; posição salva encostada nela reancora na faixa ATUAL (DPI/resolução/altura mudam e ela acompanha); solta fica dentro da área útil; monitor que sumiu volta ao padrão. `barPosition` = `{x, y, monitor}` lógico relativo ao monitor (compatível com o `{x,y}` do Node no principal). Painel: `panel_rect` |
+| `app/src/shell.rs` | Janelas `bar` e `panel` (transparentes, `shadow(false)`, sem borda, topmost, `focusable(false)` na barra), `place_bar`/`set_rect` (posição e depois tamanho físico: não "cresce"), painel fecha ao perder foco (guarda de 350 ms), `reload`, **vigia de 1 s** (reafirma topmost com `SetWindowPos` e reancora se área/DPI/barra de tarefas mudaram) |
+| `app/src/ipc.rs` | 19 comandos = contrato do `preload.js`; `payload()` = `{snapshot, config, hooks, usage}`; `broadcast` |
+| `app/src/bridge.js` | injetada nas 2 janelas: cria `window.pulseApi`, CSS só do Tauri (fundo transparente + `.hud{border-radius:10px}`) e ESC fecha o painel. **`src/renderer` não foi alterado** |
+| `app/src/autostart.rs` | `HKCU\...\Run` "AI Pulse Bar" com `--autostart` (silencia o aviso de instância duplicada) |
+| `app/src/main.rs` | startup: **1º** a porta do hook (se ocupada: aviso e sai; cobre o app Node), depois pollers/Telegram, hooks só se faltarem, janelas, bandeja, estado → `state:update` (rajadas juntas em 60 ms) |
+
+Contrato real = `src/preload.js` (os renderers usam `onState`, `quitApp`, `getVersion`, `testProvider`; o prompt da fase dizia `onStateUpdate`/`quit`/`version`).
+
+Validado com o app Node fechado (captura de tela): barra dentro da faixa da barra de tarefas (Windows a 125%), cantos arredondados, cotas reais do Claude (5h/sem), sessão ao vivo por `POST /hook/claude`, painel abre acima da barra com a config real, fecha.
+
+### Atalhos conscientes (`shortcut:`) da fase 3
+
+- `testProvider` com `api: "anthropic"` devolve erro "fase 4" (depende do claude-cli); o compatível com OpenAI funciona.
+- `/reload` recarrega as páginas, mas os assets estão embutidos no .exe: arquivo novo de `src/renderer` só entra recompilando.
+- Cabeçalho do painel não arrasta (`-webkit-app-region` não existe no Tauri); o painel é posicionado pelo app.
+- O autostart só é gravado quando o usuário muda a opção no painel (o Node regravava a cada abertura; faria o app de desenvolvimento entrar no Run). Cada app usa um nome de valor diferente no Run: com os dois ligados, o 2º a subir sai calado (`--autostart`).
+- Com hooks do Node já instalados, o app Rust não reinstala (`status()` reconhece o `hook-sender.mjs`). "Reinstalar hooks" no painel aponta para o `ai-pulse-bar-hook.exe` ao lado do exe em uso (em dev: `target/debug`).
+- Ícone do app/bandeja: círculo com degradê (`app/icons/make-icon.js` gera o `.ico`); trocar por arte final na fase 5.
+
+### Para o usuário validar (não dá sem uma pessoa)
+
+Telegram real (avisos, botões, `/ask`, permissões); arrastar/salvar posição na prática; mudar DPI/resolução/lado da barra de tarefas com o app aberto; Windows 10; monitor secundário; "iniciar com o Windows"; ESC (o teste automatizado não distinguiu ESC de clique); itens da bandeja.
 
 ### Invariantes (não quebre)
 
@@ -92,8 +123,8 @@ hooks pelo `HooksInstaller::for_current_user()` (o `ai-pulse-bar-hook.exe` tem d
 
 ### Pendente
 - **Razões da calibração sem consumidor**: `QuotaCalibrator::ratios()` existe e é testada, mas a política que as usa (`tokensPerPct`/`tokensPerPctWeekly`) é da fase 4, junto com a metade "política" do teste Node "calibração: custo da semanal".
-- O `ai-pulse-bar-hook.exe` ainda não é empacotado (fase 5). Por ora: `cargo build -p aipulse-hook-sender --release` gera em `rust/target/release/`.
-- Nada foi testado com o Claude Code/Antigravity reais (só servidores falsos e pastas temporárias): validar na fase 3, com o app Node fechado.
+- O `ai-pulse-bar-hook.exe` e o `ai-pulse-bar.exe` ainda não são empacotados (fase 5). Por ora: `cargo build -p aipulse-hook-sender --release` gera em `rust/target/release/`.
+- Cota real do Claude e sessão por hook foram vistas funcionando na fase 3; Antigravity real e Telegram real ficam para o usuário (ver "Para o usuário validar").
 
 ### Pendente da fase 1 que vai para outras fases
 
@@ -101,27 +132,25 @@ Os ~11 testes do roteador/calibração de `src/router/policy.test.js` (classify,
 
 ---
 
-## Prompt da fase 3 (copie e cole em um chat novo)
+## Prompt da fase 4 (copie e cole em um chat novo)
 
 ```
-Estou migrando o AI Pulse Bar (app de barra de tarefas do Windows em Electron/Node, em c:\Projetos\ai-pulse-bar) para Rust + Tauri, em 5 fases, uma por chat. Esta é a FASE 3. Responda em português.
+Estou migrando o AI Pulse Bar (app de barra de tarefas do Windows em Electron/Node, em c:\Projetos\ai-pulse-bar) para Rust + Tauri, em 5 fases, uma por chat. Esta é a FASE 4. Responda em português.
 
-LEIA PRIMEIRO: rust/FASES.md (estado, módulos, invariantes, regras de convivência/teste, atalhos e pendências, regras do usuário) e o código de rust/core/src. As FASES 1 e 2 estão prontas e testadas: `cd rust && cargo test` = 57 testes passando (+ `cargo clippy --all-targets` limpo); `npm test` na raiz = 20. O app Node continua sendo o principal até o Rust igualar o comportamento dele: não o quebre.
+LEIA PRIMEIRO: rust/FASES.md (estado, módulos, invariantes, regras de convivência/teste, atalhos e pendências, regras do usuário) e o código de rust/core/src e rust/app/src. As FASES 1, 2 e 3 estão prontas: `cd rust && cargo test` = 71 testes passando (+ `cargo clippy --all-targets` limpo); `npm test` na raiz = 20. O app Node continua sendo o principal até o Rust igualar o comportamento dele: não o quebre.
 
-O QUE JÁ EXISTE (núcleo Rust, sem janela): config (Value), estado das sessões (`StateStore::snapshot()` já no JSON que a interface lê), servidor de hooks 127.0.0.1, Telegram completo, decisões (permissões/perguntas/aprovações do `pulse`), uso das IAs free, cota do Claude (`ClaudeUsage`), varredura do Antigravity, calibração, instalador de hooks (`HooksInstaller`), binário `ai-pulse-bar-hook.exe` e temporizadores (`Core::start_pollers`). A fachada é `aipulse_core::Core` (`new`, `start_background`, `start_pollers`, `start_telegram_polling`, `start_hook_server(port, on_command)`, `set_config`, `store`, `pollers`, `decisions`).
-FASES QUE FALTAM: 3 (esta) casca Tauri; 4 roteador (classify, policy, engine, git, claude-cli, sensitive) + comando `pulse` em Rust, incluindo a metade "política" do teste "calibração: custo da semanal" e os ~11 testes de `src/router/policy.test.js` ainda não portados; 5 empacotar (instalador/.exe portátil, zip, README, release).
+O QUE JÁ EXISTE: núcleo (`aipulse_core::Core`: config como Value, estado das sessões, servidor de hooks, Telegram, decisões/aprovações do `pulse`, uso das IAs free, cota do Claude, varredura do Antigravity, calibração `QuotaCalibrator` com `ratios()`, instalador de hooks, `ai-pulse-bar-hook.exe`, temporizadores), `layout` (posição da barra) e a casca Tauri em rust/app (barra, painel, bandeja, IPC, instância única, autostart), validada com o app Node fechado.
+FASES QUE FALTAM: 4 (esta) roteador em Rust + comando `pulse`; 5 empacotar (instalador/.exe portátil, zip, README, release).
 
-OBJETIVO DA FASE 3: casca Tauri (novo crate em rust/, ex.: rust/app, membro do workspace) que reaproveita a interface atual (src/renderer/bar.html|js|css e panel.html|js|css) SEM reescrevê-la:
-1. Janelas: barra (sem borda, transparente, sempre no topo, fora da barra de tarefas) e painel (abre perto da barra; fecha ao clicar fora/ESC), como em src/main.js (resolveBarBounds, getDefaultBarBounds, posição salva em config.barPosition, DPI fracionado: não deixar a janela "crescer").
-2. **CORRIGIR dois defeitos do app Node**: (a) a barra sai do lugar e fica ACIMA da barra de tarefas (reposicionamento errado: usar a área de trabalho/monitor corretos, reagir a mudança de DPI/resolução/barra de tarefas, e re-ancorar); (b) **bordas arredondadas** reais (janela transparente + CSS, sem cantos retos aparecendo no Windows 10/11).
-3. Bandeja do sistema (menu: mostrar/ocultar, recarregar, redefinir posição, sair), instância única (a porta 47891 e o polling do Telegram são exclusivos: se já houver outro app rodando, avisar e sair), iniciar com o Windows (config.startWithWindows).
-4. IPC: o mesmo contrato do src/preload.js (window.pulseApi: onStateUpdate, onSwitchTab, getInitialState, getConfig, saveConfig, refreshQuotas, togglePanel, closePanel, moveBarBy, saveBarPosition, resetBarPosition, getHooksStatus, installHooks, uninstallHooks, detectTelegramChat, testTelegram, simulateDemo, selectActiveProvider, quit, version), implementado com comandos/eventos do Tauri e uma pequena ponte JS que expõe `window.pulseApi`. Ligue o evento do store (`subscribe`) a "state:update". `/reload` do servidor de hooks recarrega as janelas.
-5. Ligar o Core no startup (ver "Como a casca usa" no FASES.md) e fechar tudo no sair. Os hooks instalados apontam para o `ai-pulse-bar-hook.exe` ao lado do executável do app.
-6. Validar com o app Node FECHADO: abrir o app Rust, ver cotas reais do Claude e do Antigravity na barra, sessões ao vivo por hook, painel e Telegram. Não rode os dois ao mesmo tempo. Se não der para testar algo sem o usuário (ex.: Telegram real, clicar), diga o que ficou para ele validar em vez de afirmar que funciona.
+OBJETIVO DA FASE 4: portar o roteador do Node (src/router: classify, policy, engine, git, claude-cli [providers], sensitive, e bin/pulse.js) para Rust, como módulos de rust/core (testáveis, sem janela) e um binário `pulse.exe` (novo crate, ex.: rust/pulse, mesmo estilo do hook-sender: fala com o servidor local /router/*, protocolo e invariantes do FASES.md).
+1. Portar os ~11 testes de src/router/policy.test.js ainda pendentes (classificação, grande→Opus, pequena→Sonnet+revisão, código nunca vai para free, pergunta→free, cota apertada→fallback, sem margem→bloqueia, 429 tira o free, pergunta sobre criar sistema não vira tarefa, pergunta que cita arquivo, sigilosos, IAs do Pool) e a metade "política" do teste "calibração: custo da semanal": ligar `QuotaCalibrator::ratios()` (`tokensPerPct`/`tokensPerPctWeekly`) à política.
+2. `testProvider` com `api: "anthropic"` (hoje devolve "fase 4" em rust/app/src/ipc.rs) passa a usar o claude-cli em Rust.
+3. Respeitar: limites de texto por caractere (cut_chars), config como Value, protocolo do servidor (/router/* só application/json), id de aprovação [\w-]{1,40}, arquivos de estado no mesmo formato do Node, git sem comandos destrutivos fora do que o Node já faz (restore de arquivos só com a checagem de mudança), arquivos sigilosos nunca vão para IA externa.
+4. Validar sem tocar nos dados reais: pasta temporária, repositório git temporário, servidor falso; o bot real do Telegram e a chave real de nenhuma IA entram em teste automatizado. Se algo só dá para validar com o usuário (rodar `pulse` de verdade, IA paga/free real), diga o que ficou para ele.
 
-REGRAS: respeite todos os invariantes do FASES.md (limites de texto por caractere, config como Value, protocolo do servidor, nada de bot/APPDATA/~ reais nos testes automatizados; token e credenciais nunca em log/teste/commit). Uma peça por vez com `cargo test` entre elas. Rode `cargo clippy --all-targets` limpo. Teste em tudo o que for lógica nova (ex.: cálculo da posição da barra a partir de área de trabalho/DPI como função pura testável). No fim `cargo test` e `npm test` devem passar.
+REGRAS: respeite todos os invariantes do FASES.md. Uma peça por vez com `cargo test` entre elas. `cargo clippy --all-targets` limpo. Teste em tudo que for lógica nova. No fim `cargo test` e `npm test` devem passar. Token e credenciais nunca em log/teste/commit. Só um app (Node ou Rust) roda por vez (porta 47891 e polling do Telegram).
 BRANCHES: trabalhe SEMPRE na branch `rust` (confira com `git branch --show-current` antes de qualquer commit; se não estiver nela, `git checkout rust`). Fluxo: rust → dev → main. Nunca commite direto na `dev` nem na `main`; só passam para elas por PR depois de eu testar e aprovar.
 NÃO faça commit/push sem eu pedir. Se eu pedir release, siga o formato do FASES.md.
 
-AO TERMINAR: (a) atualize rust/FASES.md (marque a fase 3 como feita, atualize "Estado", módulos, nº de testes, atalhos e pendências); (b) escreva o prompt da FASE 4 (roteador em Rust: classify, policy, engine, git, claude-cli, sensitive, e o comando `pulse`; portar os testes de src/router/policy.test.js ainda pendentes e ligar as razões de `QuotaCalibrator::ratios()` à política) no mesmo formato deste, com contexto do que está pronto e testado, as fases que faltam, as regras (inclusive a regra de BRANCHES acima) e ESTA MESMA instrução de, no final, escrever o prompt da fase seguinte; (c) cole o prompt da fase 4 na resposta final para eu copiar.
+AO TERMINAR: (a) atualize rust/FASES.md (marque a fase 4 como feita, atualize "Estado", módulos, nº de testes, atalhos e pendências); (b) escreva o prompt da FASE 5 (empacotar: instalador/.exe portátil com app + hook + pulse, zip, README, ícone final, release vX.Y.Z) no mesmo formato deste, com contexto do que está pronto e testado, as regras (inclusive a regra de BRANCHES acima) e ESTA MESMA instrução de, no final, atualizar o FASES.md e entregar o resumo final; (c) cole o prompt da fase 5 na resposta final para eu copiar.
 ```

@@ -1,3 +1,3 @@
 [workspace]
-members = ["core", "hook-sender"]
+members = ["core", "hook-sender", "app"]
 resolver = "2"
