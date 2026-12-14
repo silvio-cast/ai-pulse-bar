@@ -203,3 +203,15 @@ async fn detectar_chat_pega_a_ultima_mensagem() {
     let r = t.detect_chat_id("TOKEN").await;
     assert_eq!((r["ok"].clone(), r["chatId"].clone(), r["name"].clone()), (json!(true), json!("42"), json!("Ana Silva")));
 }
+
+#[tokio::test]
+async fn envio_tenta_de_novo_depois_de_429() {
+    let (m, base) = start_mock().await;
+    let t = notifier(&cfg_with(&base, json!({})), &base, None, None);
+    m.busy.store(1, std::sync::atomic::Ordering::SeqCst);
+    assert!(t.send_message("oi", None).await.ok);
+    m.busy.store(2, std::sync::atomic::Ordering::SeqCst);
+    let r = t.send_message("oi", None).await;
+    assert!(!r.ok && r.error.unwrap().contains("Too Many"));
+    assert_eq!(m.texts().len(), 4); // 2 tentativas em cada envio, nunca mais
+}

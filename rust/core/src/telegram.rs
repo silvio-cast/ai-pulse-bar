@@ -293,16 +293,25 @@ impl Telegram {
             b.extend(e);
         }
         let url = format!("{}/bot{token}/sendMessage", self.api_base);
-        match self.http.post(url).timeout(Duration::from_secs(10)).json(&body).send().await {
-            Err(e) => SendResult { ok: false, error: Some(e.to_string()), message_id: None },
+        // Uma nova tentativa em 429 (retry_after) ou falha de rede: sem ela a pergunta some calada.
+        let (r, retry) = self.send_once(&url, &body).await;
+        let Some(secs) = retry else { return r };
+        tokio::time::sleep(Duration::from_secs(secs.min(10))).await;
+        self.send_once(&url, &body).await.0
+    }
+
+    /// Resultado + segundos para tentar de novo (só em 429 ou erro de rede).
+    async fn send_once(&self, url: &str, body: &Value) -> (SendResult, Option<u64>) {
+        match self.http.post(url).timeout(Duration::from_secs(10)).json(body).send().await {
+            Err(e) => (SendResult { ok: false, error: Some(e.to_string()), message_id: None }, Some(1)),
             Ok(resp) => {
                 let status = resp.status();
                 let json: Value = resp.json().await.unwrap_or(Value::Null);
                 if !status.is_success() || json["ok"] != true {
                     let msg = json["description"].as_str().map(str::to_string).unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
-                    return SendResult { ok: false, error: Some(msg), message_id: None };
+                    return (SendResult { ok: false, error: Some(msg), message_id: None }, json["parameters"]["retry_after"].as_u64());
                 }
-                SendResult { ok: true, error: None, message_id: json["result"]["message_id"].as_i64() }
+                (SendResult { ok: true, error: None, message_id: json["result"]["message_id"].as_i64() }, None)
             }
         }
     }

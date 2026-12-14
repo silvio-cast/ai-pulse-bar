@@ -263,6 +263,12 @@ function decideFromTelegram(action, id, qi, oi) {
   return { ok: true };
 }
 
+// Envio falhou: avisa no chat (antes sumia calado) e devolve {} para o terminal decidir.
+async function notSent(what, sent) {
+  if (sent) await telegram.sendMessage(`⚠️ Não consegui mandar ${what} do Claude Code (${String(sent.error || "erro").replace(/[<>&]/g, "")}): responda no terminal.`).catch(() => {});
+  return {};
+}
+
 // Perguntas de múltipla escolha do Claude Code (AskUserQuestion), uma mensagem com botões por pergunta.
 // shortcut: multiSelect e resposta em texto livre ("Other") não passam pelo Telegram; caem no terminal.
 async function askQuestions(p, id, cfg) {
@@ -271,8 +277,8 @@ async function askQuestions(p, id, cfg) {
   const deadline = Date.now() + Math.min(600, Math.max(30, Number(cfg.questionWaitSecs ?? 300))) * 1000;
   const answers = {};
   for (let i = 0; i < qs.length; i++) {
-    const sent = await telegram.sendQuestion(id, i, qs[i], qs.length).catch(() => null);
-    if (!sent?.ok) return {};
+    const sent = await telegram.sendQuestion(id, i, qs[i], qs.length).catch((e) => ({ error: e.message }));
+    if (!sent?.ok) return notSent("a pergunta", sent);
     const choice = await new Promise((resolve) => {
       const timer = setTimeout(() => {
         permissions.delete(`${id}.${i}`);
@@ -296,8 +302,8 @@ const routerApi = {
     if (!cfg.enabled || cfg.remotePermissions === false) return {};
     const id = crypto.randomBytes(5).toString("hex");
     if (p.tool_name === "AskUserQuestion") return askQuestions(p, id, cfg);
-    const sent = await telegram.sendPermission({ ...p, id }).catch(() => null);
-    if (!sent?.ok) return {};
+    const sent = await telegram.sendPermission({ ...p, id }).catch((e) => ({ error: e.message }));
+    if (!sent?.ok) return notSent("o pedido de permissão", sent);
     // prazo curto: o hook segura o diálogo do terminal enquanto espera
     const waitMs = Math.min(35, Math.max(5, Number(cfg.permissionWaitSecs ?? 30))) * 1000;
     return new Promise((resolve) => {

@@ -7,7 +7,7 @@
 //! - Perguntas do Claude Code (AskUserQuestion): uma mensagem com botões por pergunta.
 
 use crate::state_store::StateStore;
-use crate::telegram::{Decision, GetConfig, Telegram};
+use crate::telegram::{Decision, GetConfig, SendResult, Telegram};
 use crate::util::{cut_chars, escape_html, now_ms, truthy};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -191,7 +191,7 @@ impl Decisions {
         let id = random_id();
         let sent = self.telegram.send_permission(p, &id).await;
         if !sent.ok {
-            return json!({});
+            return self.not_sent("o pedido de permissão", &sent).await;
         }
         let rx = self.park(&id, vec![]);
         let _guard = Guard { dec: self.clone(), key: id.clone(), message_id: sent.message_id };
@@ -205,6 +205,15 @@ impl Decisions {
                 json!({})
             }
         }
+    }
+
+    /// Envio falhou: avisa no chat (antes sumia calado) e devolve `{}` para o terminal decidir.
+    async fn not_sent(&self, what: &str, sent: &SendResult) -> Value {
+        if let Some(e) = &sent.error {
+            let e = e.replace(['<', '>', '&'], "");
+            self.telegram.send_message(&format!("⚠️ Não consegui mandar {what} do Claude Code ({e}): responda no terminal."), None).await;
+        }
+        json!({})
     }
 
     fn park(&self, key: &str, labels: Vec<String>) -> oneshot::Receiver<String> {
@@ -226,7 +235,7 @@ impl Decisions {
         for (i, q) in qs.iter().enumerate() {
             let sent = self.telegram.send_question(&id, i, q, qs.len()).await;
             if !sent.ok {
-                return json!({});
+                return self.not_sent("a pergunta", &sent).await;
             }
             let options = q["options"].as_array().unwrap();
             let key = format!("{id}.{i}");

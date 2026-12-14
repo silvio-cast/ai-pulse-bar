@@ -14,6 +14,8 @@ pub struct Mock {
     pub queue: Arc<Mutex<Vec<Value>>>,
     pub ai_reply: Arc<Mutex<String>>,
     pub next_id: Arc<AtomicI64>,
+    /// quantos sendMessage seguintes respondem 429 (retry_after 1)
+    pub busy: Arc<AtomicI64>,
 }
 
 impl Mock {
@@ -30,6 +32,7 @@ async fn telegram_api(State(m): State<Mock>, axum::extract::Path((_bot, method))
     m.calls.lock().unwrap().push((method.clone(), body.clone()));
     let _ = http;
     match method.as_str() {
+        "sendMessage" if m.busy.fetch_sub(1, Ordering::SeqCst) > 0 => Json(json!({"ok": false, "error_code": 429, "description": "Too Many Requests: retry after 1", "parameters": {"retry_after": 1}})),
         "sendMessage" => Json(json!({"ok": true, "result": {"message_id": m.next_id.fetch_add(1, Ordering::SeqCst) + 100}})),
         "getUpdates" if body["offset"] == -1 => Json(json!({"ok": true, "result": std::mem::take(&mut *m.pending.lock().unwrap())})),
         "getUpdates" => {

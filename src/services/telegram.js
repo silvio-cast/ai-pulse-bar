@@ -127,7 +127,15 @@ class TelegramNotifier {
     return "Comandos:\n/ask pergunta — pergunta a uma IA free\n/ia [id|auto] — escolhe qual IA free responde";
   }
 
+  // Uma nova tentativa em 429 (Telegram manda esperar retry_after) ou falha de rede: sem ela a pergunta some calada.
   async sendMessage(text, overrideToken = null, overrideChatId = null, extra = {}) {
+    const r = await this._sendOnce(text, overrideToken, overrideChatId, extra);
+    if (r.ok || !r.retryAfter) return r;
+    await new Promise((res) => setTimeout(res, Math.min(10, r.retryAfter) * 1000));
+    return this._sendOnce(text, overrideToken, overrideChatId, extra);
+  }
+
+  async _sendOnce(text, overrideToken, overrideChatId, extra) {
     const cfg = this.getConfig().telegram || {};
     const token = (overrideToken ?? cfg.botToken ?? "").trim();
     const chatId = String(overrideChatId ?? cfg.chatId ?? "").trim();
@@ -152,11 +160,11 @@ class TelegramNotifier {
       });
       const json = await resp.json().catch(() => ({}));
       if (!resp.ok || !json.ok) {
-        return { ok: false, error: json.description || `HTTP ${resp.status}` };
+        return { ok: false, error: json.description || `HTTP ${resp.status}`, retryAfter: json.parameters?.retry_after };
       }
       return { ok: true, messageId: json.result?.message_id };
     } catch (err) {
-      return { ok: false, error: String(err.message || err) };
+      return { ok: false, error: String(err.message || err), retryAfter: 1 };
     } finally {
       clearTimeout(timer);
     }
