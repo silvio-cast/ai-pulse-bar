@@ -8,8 +8,8 @@ A interface atual (`src/renderer/*.html|js`) é reaproveitada. O app Node contin
 | 1 | Núcleo: config, estado das sessões, servidor de hooks, Telegram (avisos, resumo, `/ask`, permissões, perguntas), decisões, uso das IAs free | **feita** |
 | 2 | Cotas e hooks no núcleo: leitura da cota do Claude e do Antigravity, calibração, instalador de hooks, `hook-sender` em Rust, temporizadores | **feita** |
 | 3 | Casca Tauri: barra, painel, bandeja, IPC. **Corrigir a barra que sai do lugar (fica acima da barra de tarefas) e deixar as bordas arredondadas** | **feita** |
-| 4 | Roteador (classify, policy, engine, git, claude-cli, sensitive) e o comando `pulse` em Rust | próxima |
-| 5 | Empacotar: instalador/`.exe` portátil, zip, README, release | |
+| 4 | Roteador (classify, policy, engine, git, claude-cli, sensitive) e o comando `pulse` em Rust | **feita** |
+| 5 | Empacotar: instalador/`.exe` portátil, zip, README, ícone final, release | próxima |
 
 ## Estado depois da fase 1
 
@@ -68,7 +68,7 @@ Validado com o app Node fechado (captura de tela): barra dentro da faixa da barr
 
 ### Atalhos conscientes (`shortcut:`) da fase 3
 
-- `testProvider` com `api: "anthropic"` devolve erro "fase 4" (depende do claude-cli); o compatível com OpenAI funciona.
+- ~~`testProvider` com `api: "anthropic"` devolve erro "fase 4"~~ → resolvido na fase 4 (`claude_cli::test_provider`).
 - `/reload` recarrega as páginas, mas os assets estão embutidos no .exe: arquivo novo de `src/renderer` só entra recompilando.
 - Cabeçalho do painel não arrasta (`-webkit-app-region` não existe no Tauri); o painel é posicionado pelo app.
 - O autostart só é gravado quando o usuário muda a opção no painel (o Node regravava a cada abertura; faria o app de desenvolvimento entrar no Run). Cada app usa um nome de valor diferente no Run: com os dois ligados, o 2º a subir sai calado (`--autostart`).
@@ -79,6 +79,41 @@ Validado com o app Node fechado (captura de tela): barra dentro da faixa da barr
 
 Telegram real (avisos, botões, `/ask`, permissões); arrastar/salvar posição na prática; mudar DPI/resolução/lado da barra de tarefas com o app aberto; Windows 10; monitor secundário; "iniciar com o Windows"; ESC (o teste automatizado não distinguiu ESC de clique); itens da bandeja.
 
+## Estado depois da fase 4
+
+Workspace com 4 crates: `core`, `hook-sender`, `app` e **`pulse`** (binário `pulse.exe`). Teste: `cd rust && cargo test` = **111 testes**
+(66 unitários do core, dos quais 26 do roteador + 5 `claude` + 4 `pollers` + 7 `server` + 9 `telegram` + **8 `engine`** + 6 `hook-sender` + 1 `autostart` + **5 `pulse`**;
+= 71 da fase 3 + 1 teste de reenvio do Telegram em 429 (`envio_tenta_de_novo_depois_de_429`, mudança feita em paralelo, fora desta fase) + 39 da fase 4). `cargo clippy --all-targets --workspace` limpo; `npm test` = 20.
+Rodar: `cargo build -p aipulse-pulse` → `rust/target/debug/pulse.exe` (na pasta do projeto). Com o app Node aberto, `pulse.exe --dry` dá a **mesma saída** do `node bin/pulse.js --dry` (conferido com a config e a cota reais, só leitura).
+
+| Módulo | O que faz | Porta de |
+|--------|-----------|----------|
+| `router::classify` | `classify(texto, context_tokens, project_terms)`: tipo, tamanho, estimativa (UTF-16 como o `length` do JS), prefixos `!grande !pequena !rapida !free`. Regex iguais às do JS; `js()` troca `\b`/`\w` pela versão ASCII (no JS sem `u`, "alteração" tem fronteira entre "a" e "ç"). Teste de paridade com valores tirados do Node | `router/classify.js` |
+| `router::policy` | `decide(c, Ctx{quotas, config, cooldowns, usage, now})` com config `Value` (raso + `models`/`ceilings` um nível, como o JS); notas com os mesmos textos; `with_calibration(config, Ratios)` liga o `QuotaCalibrator::ratios()` (`tokensPerPct`/`tokensPerPctWeekly`) | `router/policy.js` + `_ctx` do engine |
+| `router::sensitive` | `is_sensitive`, `claude_deny_rules` (48 regras `Read/Edit/Write(glob)`) | `router/sensitive.js` |
+| `router::git` | `is_repo`, `snapshot` (índice temporário, apagado mesmo em erro), `diff`, `restore_files` | `router/git.js` |
+| `router::claude_cli` | `args`/`parse_output` puros, `run_claude(bin, req)` (prompt pelo stdin, prazo com `kill_on_drop`, `CREATE_NO_WINDOW`), `anthropic_env`, `claude_bin` (`~/.local/bin/claude.exe` ou `claude` do PATH, nunca `.cmd`), `test_provider` | `router/providers/claude-cli.js` + `testProvider` |
+| `router::engine` | `RouterEngine`: `preview`, `run` (perguntas com até 4 tentativas e fallback; código: foto → Claude edita → foto → sigilosos desfeitos → revisão do Opus só no diff → pendência), `keep`/`discard` (só se a foto atual = `t1`), esperas em `router-cooldowns.json` (`{chave: até_ms}`; lê também o valor fracionário que o Node pode gravar), uso em `router-usage.json`, termos do projeto (cache 60 s, `file_type()` não segue junção) | `router/engine.js` |
+| `pulse/` | `pulse.exe`: ajuda, `--dry`, pedido único, modo interativo (caixa, spinner, cores ANSI ligadas no console do Windows, markdown), Manter/Descartar no terminal **ou** pelo Telegram (o que vier primeiro; Ctrl+C/stdin fechado = sai sem decidir e avisa o app), cotas pelo `/router/context` ou direto (app fechado). Uma leitura só do stdin para o processo inteiro | `bin/pulse.js` |
+| `app/src/ipc.rs` | `provider_test` → `claude_cli::test_provider` (Anthropic pelo claude-cli; OpenAI como antes) | `testProvider` |
+
+Testes sem tocar em nada real: `core/tests/engine.rs` e `pulse/tests/pulse.rs` usam `harness = false`: **o próprio executável do teste é o `claude` falso** (`core/tests/common/fake_claude.rs`, ativado por `FAKE_CLAUDE_DIR` + `-p`). O do `pulse` é copiado para `<home temporário>/.local/bin/claude.exe` e o `pulse.exe` roda com `APPDATA`/`USERPROFILE`/`HOME` temporários, contra o `Core` real (porta 0) ou um app falso que responde "keep" como se fosse o Telegram, e a IA free falsa de `common/mod.rs`.
+
+### Atalhos conscientes (`shortcut:`) e decisões da fase 4
+
+- Multiplicadores fixos de consumo no `classify` (iguais ao Node); trocar pela média real quando houver histórico de execuções.
+- Com o app fechado, os tokens do Claude gastos pelo `pulse` não entram na calibração (igual ao Node).
+- Caixa de digitação conta 1 coluna por caractere (emoji largo pode deixar 1 linha sobrando; igual ao Node).
+- `git` roda síncrono dentro do async (comandos curtos, CLI de uma tarefa por vez).
+- O `busy` do engine virou `&mut self`: uma tarefa por vez por construção.
+- Ctrl+C: depois do 1º `ctrl_c()` o tokio fica com o handler; um Ctrl+C no instante em que nada está esperando (só imprimindo) é ignorado.
+- **Melhoria sobre o Node:** `git diff --name-status -z`. Sem o `-z`, caminho com acento vinha entre aspas com escapes (`"se\303\247\303\243o/x.pem"`): o filtro de sigilosos não reconhecia e o restore falhava. Testado com `seção/chave.pem`.
+- **Melhoria sobre o Node:** o cliente do `pulse` para 127.0.0.1 ignora proxy do sistema (`no_proxy`).
+
+### Para o usuário validar (fase 4)
+
+`pulse.exe` com o Claude real: pergunta rápida, pergunta sobre o projeto, trabalho de código pequeno e grande com Manter/Descartar **no terminal e no Telegram** (com o app Node ou Rust aberto); IA paga do Pool com `api: "anthropic"` (DeepSeek/Kimi/GLM) no `pulse` e no botão "Testar" do painel Rust (não deve piscar janela de console); IAs free reais; Ctrl+C durante a execução e durante o Manter/Descartar; spinner, cores e caixa de digitação no Windows Terminal e no console antigo (conhost).
+
 ### Invariantes (não quebre)
 
 1. **Protocolo do servidor de hooks igual ao do Node.** O `scripts/hook-sender.mjs` e o `pulse` (Node) já falam assim: `/hook*` aceita qualquer content-type (512 KB, JSON ruim ainda responde 200); `/router/*` POST só com `application/json` (415 senão, 400 "JSON inválido", 256 KB); id de aprovação `[\w-]{1,40}`; `/router/permission` pode ficar aberta por minutos (nenhum timeout).
@@ -88,6 +123,8 @@ Telegram real (avisos, botões, `/ask`, permissões); arrastar/salvar posição 
 5. `callback_data` do Telegram ≤ 64 bytes (há teste).
 6. Só o chat configurado manda comando ou clica em botão. Texto solto é ignorado.
 7. Na 1ª volta do `getUpdates` o polling só marca o ponto de partida: **não executa** o que ficou parado com o app fechado (bug achado e corrigido nos dois lados).
+8. Roteador: arquivo sigiloso nunca vai para IA externa (regras `--disallowedTools` + desfeito no diff; o diff só vê o que o git vê, então um `.env` no `.gitignore` depende só das regras do Claude, igual ao Node); o git só muda arquivos no Descartar (com a checagem de foto `t1`) e na barreira dos sigilosos; nada é commitado. Trabalho de código nunca vai para modelo free.
+9. Nenhum teste chega ao `claude` real: engine e `pulse` usam o claude falso (ver "Estado depois da fase 4").
 
 ### Regras de convivência e de teste
 
@@ -122,35 +159,35 @@ Telegram real (avisos, botões, `/ask`, permissões); arrastar/salvar posição 
 - Melhoria sobre o Node: o instalador NÃO sobrescreve `settings.json`/`hooks.json` ilegível (o Node recomeçava do zero e apagava tudo) e só remove o NOSSO handler de uma entrada compartilhada com hook de terceiro.
 
 ### Pendente
-- **Razões da calibração sem consumidor**: `QuotaCalibrator::ratios()` existe e é testada, mas a política que as usa (`tokensPerPct`/`tokensPerPctWeekly`) é da fase 4, junto com a metade "política" do teste Node "calibração: custo da semanal".
-- O `ai-pulse-bar-hook.exe` e o `ai-pulse-bar.exe` ainda não são empacotados (fase 5). Por ora: `cargo build -p aipulse-hook-sender --release` gera em `rust/target/release/`.
-- Cota real do Claude e sessão por hook foram vistas funcionando na fase 3; Antigravity real e Telegram real ficam para o usuário (ver "Para o usuário validar").
-
-### Pendente da fase 1 que vai para outras fases
-
-Os ~11 testes do roteador/calibração de `src/router/policy.test.js` (classify, policy, 429, cota apertada, sigilosos, calibração, cooldown do `RouterEngine`) **não** foram portados; a calibração entrou na fase 2; o resto, na fase 4.
+- ~~Razões da calibração sem consumidor~~ → ligadas à política na fase 4 (`policy::with_calibration`), com a metade "política" do teste "calibração: custo da semanal".
+- ~~Testes do roteador de `src/router/policy.test.js`~~ → portados na fase 4 (classificação, grande→Opus, pequena→Sonnet+revisão, código nunca free, pergunta→free, cota apertada, sem margem, 429, criar sistema, arquivo do projeto, sigilosos, Pool, cota do dia, esperas do `RouterEngine` sobrevivem ao reinício).
+- **Fase 5:** empacotar os 3 binários (`ai-pulse-bar.exe`, `ai-pulse-bar-hook.exe` **ao lado** do app, `pulse.exe` no PATH). Por ora: `cargo build --workspace --release` gera os três em `rust/target/release/`.
+- **Fase 5:** o nome `pulse` conflita com o `pulse` do npm (`package.json` → `bin`), se ele estiver instalado/linkado: decidir qual fica no PATH.
+- Ícone ainda é o provisório (`app/icons/make-icon.js`).
+- Telegram real, Antigravity real e o `pulse` com IAs reais ficam para o usuário (ver as listas "Para o usuário validar").
 
 ---
 
-## Prompt da fase 4 (copie e cole em um chat novo)
+## Prompt da fase 5 (copie e cole em um chat novo)
 
 ```
-Estou migrando o AI Pulse Bar (app de barra de tarefas do Windows em Electron/Node, em c:\Projetos\ai-pulse-bar) para Rust + Tauri, em 5 fases, uma por chat. Esta é a FASE 4. Responda em português.
+Estou migrando o AI Pulse Bar (app de barra de tarefas do Windows em Electron/Node, em c:\Projetos\ai-pulse-bar) para Rust + Tauri, em 5 fases, uma por chat. Esta é a FASE 5 (a última). Responda em português.
 
-LEIA PRIMEIRO: rust/FASES.md (estado, módulos, invariantes, regras de convivência/teste, atalhos e pendências, regras do usuário) e o código de rust/core/src e rust/app/src. As FASES 1, 2 e 3 estão prontas: `cd rust && cargo test` = 71 testes passando (+ `cargo clippy --all-targets` limpo); `npm test` na raiz = 20. O app Node continua sendo o principal até o Rust igualar o comportamento dele: não o quebre.
+LEIA PRIMEIRO: rust/FASES.md (estado, módulos, invariantes, regras de convivência/teste, atalhos e pendências, regras do usuário) e o código de rust/ (core, hook-sender, app, pulse). As FASES 1 a 4 estão prontas: `cd rust && cargo test` = 111 testes passando (+ `cargo clippy --all-targets --workspace` limpo); `npm test` na raiz = 20. O app Node continua funcionando: não o quebre.
 
-O QUE JÁ EXISTE: núcleo (`aipulse_core::Core`: config como Value, estado das sessões, servidor de hooks, Telegram, decisões/aprovações do `pulse`, uso das IAs free, cota do Claude, varredura do Antigravity, calibração `QuotaCalibrator` com `ratios()`, instalador de hooks, `ai-pulse-bar-hook.exe`, temporizadores), `layout` (posição da barra) e a casca Tauri em rust/app (barra, painel, bandeja, IPC, instância única, autostart), validada com o app Node fechado.
-FASES QUE FALTAM: 4 (esta) roteador em Rust + comando `pulse`; 5 empacotar (instalador/.exe portátil, zip, README, release).
+O QUE JÁ EXISTE E ESTÁ TESTADO: núcleo `aipulse_core` (config como Value, sessões, servidor de hooks, Telegram, decisões, uso das IAs free, cota do Claude, Antigravity, calibração, instalador de hooks, temporizadores, layout da barra, roteador completo em `router::*`); 3 binários: `ai-pulse-bar.exe` (casca Tauri: barra, painel, bandeja, IPC, instância única, autostart), `ai-pulse-bar-hook.exe` (ponte dos hooks; TEM de ficar ao lado do exe do app, o instalador de hooks aponta para ele) e `pulse.exe` (roteador no terminal; mesma saída do `node bin/pulse.js --dry`, testado de ponta a ponta com claude falso). `cargo build --workspace --release` gera os três em `rust/target/release/`.
 
-OBJETIVO DA FASE 4: portar o roteador do Node (src/router: classify, policy, engine, git, claude-cli [providers], sensitive, e bin/pulse.js) para Rust, como módulos de rust/core (testáveis, sem janela) e um binário `pulse.exe` (novo crate, ex.: rust/pulse, mesmo estilo do hook-sender: fala com o servidor local /router/*, protocolo e invariantes do FASES.md).
-1. Portar os ~11 testes de src/router/policy.test.js ainda pendentes (classificação, grande→Opus, pequena→Sonnet+revisão, código nunca vai para free, pergunta→free, cota apertada→fallback, sem margem→bloqueia, 429 tira o free, pergunta sobre criar sistema não vira tarefa, pergunta que cita arquivo, sigilosos, IAs do Pool) e a metade "política" do teste "calibração: custo da semanal": ligar `QuotaCalibrator::ratios()` (`tokensPerPct`/`tokensPerPctWeekly`) à política.
-2. `testProvider` com `api: "anthropic"` (hoje devolve "fase 4" em rust/app/src/ipc.rs) passa a usar o claude-cli em Rust.
-3. Respeitar: limites de texto por caractere (cut_chars), config como Value, protocolo do servidor (/router/* só application/json), id de aprovação [\w-]{1,40}, arquivos de estado no mesmo formato do Node, git sem comandos destrutivos fora do que o Node já faz (restore de arquivos só com a checagem de mudança), arquivos sigilosos nunca vão para IA externa.
-4. Validar sem tocar nos dados reais: pasta temporária, repositório git temporário, servidor falso; o bot real do Telegram e a chave real de nenhuma IA entram em teste automatizado. Se algo só dá para validar com o usuário (rodar `pulse` de verdade, IA paga/free real), diga o que ficou para ele.
+OBJETIVO DA FASE 5: entregar o app para quem não tem o repositório.
+1. Instalador do Windows (bundler do Tauri: NSIS por usuário, sem pedir admin, ou MSI; escolha e justifique) que instala os 3 binários juntos, coloca o `pulse` no PATH do usuário, cria atalho e desinstala limpo (inclusive o valor do Run do autostart e, se o usuário quiser, os hooks). Resolver o conflito do nome `pulse` com o `pulse` do npm (`package.json` → `bin`).
+2. Versão portátil: zip com os 3 .exe + README curto; roda de qualquer pasta (dados continuam em %APPDATA%\ai-pulse-bar, os mesmos do app Node).
+3. Ícone final (app, bandeja, instalador) no lugar do provisório de `app/icons/make-icon.js`.
+4. README do projeto: instalar (instalador e zip), primeiro uso, hooks do Claude Code/Antigravity, Telegram, `pulse`, migrar do app Node (mesma config; rodar só um app por vez), desinstalar.
+5. Versão única em todos os crates (e coerente com o package.json), CHANGELOG, e o release vX.Y.Z SÓ quando eu pedir, no formato do FASES.md.
+6. Validar sem tocar nos dados reais nem no sistema: build release, conferir o conteúdo do zip/instalador, rodar o portátil numa pasta temporária com o app Node fechado. Instalar de verdade (registro, PATH, atalhos) só com a minha autorização; diga o que ficou para eu testar (instalar/desinstalar, Windows 10, outro PC sem Node/Rust, SmartScreen sem assinatura de código).
 
-REGRAS: respeite todos os invariantes do FASES.md. Uma peça por vez com `cargo test` entre elas. `cargo clippy --all-targets` limpo. Teste em tudo que for lógica nova. No fim `cargo test` e `npm test` devem passar. Token e credenciais nunca em log/teste/commit. Só um app (Node ou Rust) roda por vez (porta 47891 e polling do Telegram).
+REGRAS: respeite todos os invariantes do FASES.md. Uma peça por vez com `cargo test` entre elas. `cargo clippy --all-targets --workspace` limpo. Teste em tudo que for lógica nova. No fim `cargo test` e `npm test` devem passar. Token e credenciais nunca em log/teste/commit/zip/README. Só um app (Node ou Rust) roda por vez (porta 47891 e polling do Telegram). Nenhum teste chega ao Claude real, ao bot real do Telegram nem à chave real de uma IA.
 BRANCHES: trabalhe SEMPRE na branch `rust` (confira com `git branch --show-current` antes de qualquer commit; se não estiver nela, `git checkout rust`). Fluxo: rust → dev → main. Nunca commite direto na `dev` nem na `main`; só passam para elas por PR depois de eu testar e aprovar.
-NÃO faça commit/push sem eu pedir. Se eu pedir release, siga o formato do FASES.md.
+NÃO faça commit/push sem eu pedir. Se eu pedir release, siga o formato do FASES.md (título `vX.Y.Z: tema`, notas do CHANGELOG, tag anotada).
 
-AO TERMINAR: (a) atualize rust/FASES.md (marque a fase 4 como feita, atualize "Estado", módulos, nº de testes, atalhos e pendências); (b) escreva o prompt da FASE 5 (empacotar: instalador/.exe portátil com app + hook + pulse, zip, README, ícone final, release vX.Y.Z) no mesmo formato deste, com contexto do que está pronto e testado, as regras (inclusive a regra de BRANCHES acima) e ESTA MESMA instrução de, no final, atualizar o FASES.md e entregar o resumo final; (c) cole o prompt da fase 5 na resposta final para eu copiar.
+AO TERMINAR: (a) atualize rust/FASES.md (marque a fase 5 como feita, atualize "Estado", módulos/artefatos, nº de testes, atalhos e pendências, e deixe claro o que ainda separa o app Rust de substituir o Node); (b) entregue o resumo final da migração: o que está pronto e testado, o que só eu posso validar e os próximos passos (PR rust → dev → main, release).
 ```

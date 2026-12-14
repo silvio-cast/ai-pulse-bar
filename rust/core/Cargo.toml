@@ -5,7 +5,7 @@ edition = "2021"
 description = "Núcleo do AI Pulse Bar: estado, hooks, Telegram e uso das IAs free"
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "process", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 axum = "0.8"
 serde = { version = "1", features = ["derive"] }
@@ -15,3 +15,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 
 [dev-dependencies]
 tempfile = "3"
+
+# o executável do teste também faz o papel do `claude` falso (main próprio)
+[[test]]
+name = "engine"
+harness = false

@@ -1,0 +1,29 @@
+[package]
+name = "aipulse-pulse"
+version = "0.4.0"
+edition = "2021"
+description = "pulse: roteador de IAs no terminal (usa o Pool de IAs do AI Pulse Bar)"
+
+[[bin]]
+name = "pulse"
+path = "src/main.rs"
+
+[dependencies]
+aipulse-core = { path = "../core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+regex = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[dev-dependencies]
+tempfile = "3"
+axum = "0.8"
+
+# o executável do teste também faz o papel do `claude` falso (main próprio)
+[[test]]
+name = "pulse"
+harness = false

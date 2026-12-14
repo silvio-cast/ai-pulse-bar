@@ -4,13 +4,13 @@ use crate::shell::{self, Shell};
 use crate::autostart;
 use aipulse_core::hooks_installer::HooksInstaller;
 use aipulse_core::layout::Saved;
-use aipulse_core::openai_compat::run_openai_compat;
+use aipulse_core::router::claude_cli;
 use aipulse_core::usage::UsageTracker;
-use aipulse_core::util::{cut_chars, now_ms};
+use aipulse_core::util::now_ms;
 use aipulse_core::Core;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State};
 
 type Sh<'a> = State<'a, Arc<Shell>>;
@@ -82,15 +82,7 @@ pub async fn quotas_refresh(sh: Sh<'_>) -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn provider_test(provider: Value) -> Value {
-    let started = Instant::now();
-    // shortcut: provedor `api: "anthropic"` roda pelo Claude CLI (fase 4); aqui só o compatível com OpenAI
-    if provider["api"] == "anthropic" {
-        return json!({"ok": false, "error": "O teste de provedor Anthropic (Claude CLI) chega na fase 4."});
-    }
-    match run_openai_compat(&reqwest::Client::new(), &provider, "Responda apenas: ok", Duration::from_secs(30)).await {
-        Ok(r) => json!({"ok": true, "text": cut_chars(&r.text, 200), "ms": started.elapsed().as_millis() as u64}),
-        Err(e) => json!({"ok": false, "error": e.message}),
-    }
+    claude_cli::test_provider(&provider, &claude_cli::claude_bin()).await
 }
 
 #[tauri::command]
