@@ -8,7 +8,7 @@
 
 use crate::state_store::StateStore;
 use crate::telegram::{Decision, GetConfig, SendResult, Telegram};
-use crate::util::{cut_chars, escape_html, now_ms, truthy};
+use crate::util::{basename, cut_chars, escape_html, now_ms, truthy};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
@@ -226,7 +226,12 @@ impl Decisions {
     /// shortcut: multiSelect e resposta em texto livre ("Other") não passam pelo Telegram; caem no terminal.
     pub async fn ask_questions(self: &Arc<Self>, p: &Value, total_wait: Duration) -> Value {
         let qs = p["tool_input"]["questions"].as_array().cloned().unwrap_or_default();
+        self.telegram.note_question(p["session_id"].as_str().unwrap_or("default"));
         if qs.is_empty() || qs.iter().any(|q| truthy(&q["multiSelect"]) || q["options"].as_array().is_none_or(|o| o.is_empty())) {
+            // sem os avisos, esta é a única mensagem dessa pergunta
+            let project = basename(p["cwd"].as_str().unwrap_or("")).replace(['<', '>', '&'], "");
+            let project = if project.is_empty() { "Workspace".into() } else { project };
+            self.telegram.send_message(&format!("❓ <b>Claude Code pergunta</b> (múltipla escolha): responda no terminal.\n📁 {project}"), None).await;
             return json!({});
         }
         let id = random_id();

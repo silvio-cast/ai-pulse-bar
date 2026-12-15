@@ -273,7 +273,12 @@ async function notSent(what, sent) {
 // shortcut: multiSelect e resposta em texto livre ("Other") não passam pelo Telegram; caem no terminal.
 async function askQuestions(p, id, cfg) {
   const qs = p.tool_input?.questions;
-  if (!Array.isArray(qs) || !qs.length || qs.some((q) => q.multiSelect || !q.options?.length)) return {};
+  telegram.questionAt.set(p.session_id, Date.now()); // cala os avisos repetidos dessa pergunta
+  if (!Array.isArray(qs) || !qs.length || qs.some((q) => q.multiSelect || !q.options?.length)) {
+    // sem os avisos, esta é a única mensagem dessa pergunta
+    await telegram.sendMessage(`❓ <b>Claude Code pergunta</b> (múltipla escolha): responda no terminal.\n📁 ${path.basename(p.cwd || "").replace(/[<>&]/g, "") || "Workspace"}`).catch(() => {});
+    return {};
+  }
   const deadline = Date.now() + Math.min(600, Math.max(30, Number(cfg.questionWaitSecs ?? 300))) * 1000;
   const answers = {};
   for (let i = 0; i < qs.length; i++) {

@@ -140,6 +140,8 @@ pub struct Telegram {
     /// janela já avisada → quando ela reseta (s); em arquivo para o reinício não repetir o alerta
     quota_warned: Mutex<BTreeMap<String, f64>>,
     last_sent: Mutex<HashMap<String, i64>>,
+    /// sessão do Claude → quando a última pergunta passou pelo app
+    question_at: Mutex<HashMap<String, i64>>,
     usage: Option<Arc<Mutex<UsageTracker>>>,
     ask_provider: Mutex<Option<String>>,
     update_offset: Mutex<Option<i64>>,
@@ -156,6 +158,7 @@ impl Telegram {
             state_file,
             quota_warned: Mutex::new(quota_warned),
             last_sent: Mutex::new(HashMap::new()),
+            question_at: Mutex::new(HashMap::new()),
             usage,
             ask_provider: Mutex::new(None),
             update_offset: Mutex::new(None),
@@ -267,6 +270,11 @@ impl Telegram {
             };
         }
         "Comandos:\n/ask pergunta — pergunta a uma IA free\n/ia [id|auto] — escolhe qual IA free responde".into()
+    }
+
+    /// Uma pergunta do Claude chegou ao app: cala os avisos repetidos dela.
+    pub fn note_question(&self, session_id: &str) {
+        self.question_at.lock().unwrap().insert(session_id.to_string(), now_ms());
     }
 
     // ---------------------------------------------------------------- API do Telegram
@@ -551,6 +559,15 @@ impl Telegram {
         let now = now_ms();
         if now - self.last_sent.lock().unwrap().get(&dedupe_key).copied().unwrap_or(0) < 5000 {
             return;
+        }
+
+        // Pergunta do Claude indo pelo Telegram: estes 2 avisos só repetem a mensagem da pergunta.
+        // O de permissão só some se a pergunta passou mesmo pelo app (hook que não dispara ainda avisa).
+        if ev.kind == NotifyKind::Waiting && ev.provider == "claude" && cfg["remotePermissions"] != false {
+            let asked = self.question_at.lock().unwrap().get(&ev.session.session_id).is_some_and(|t| now - t < 60_000);
+            if ev.reason == "Esperando sua resposta" || (asked && ev.reason.contains("AskUserQuestion")) {
+                return;
+            }
         }
 
         if ev.kind == NotifyKind::Waiting {

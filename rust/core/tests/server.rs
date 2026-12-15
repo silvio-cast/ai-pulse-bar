@@ -187,11 +187,12 @@ async fn perguntas_do_claude_code_respondidas_pelo_telegram() {
     assert_eq!(click(&e.core, &button(&e.mock, 2, 0)).label.as_deref(), Some("💻 Respondida no terminal"));
     assert_eq!(h.await.unwrap(), json!({}));
 
-    // multiSelect não vai pelo Telegram: nem manda mensagem
+    // multiSelect não vai pelo Telegram: só um aviso para responder no terminal, sem botões
     let n = e.mock.texts().len();
     let r = ask(json!({"questions": [{"question": "q", "multiSelect": true, "options": [{"label": "a"}]}]})).await.unwrap();
     assert_eq!(r, json!({}));
-    assert_eq!(e.mock.texts().len(), n);
+    assert_eq!(e.mock.texts().len(), n + 1);
+    assert!(e.mock.texts()[n].contains("responda no terminal"));
 }
 
 #[tokio::test]

@@ -215,3 +215,19 @@ async fn envio_tenta_de_novo_depois_de_429() {
     assert!(!r.ok && r.error.unwrap().contains("Too Many"));
     assert_eq!(m.texts().len(), 4); // 2 tentativas em cada envio, nunca mais
 }
+
+#[tokio::test]
+async fn pergunta_pelo_telegram_nao_repete_avisos() {
+    let (m, base) = start_mock().await;
+    let t = notifier(&cfg_with(&base, json!({})), &base, None, None);
+    let waiting = |reason: &str| NotifyEv { kind: NotifyKind::Waiting, reason: reason.into(), ..done_ev("", "", 0) };
+    t.handle_notification_event(&waiting("Esperando sua resposta")).await;
+    assert_eq!(m.texts().len(), 0);
+    // hook não passou pelo app: o aviso de permissão ainda chega
+    t.handle_notification_event(&waiting("Claude needs your permission to use AskUserQuestion")).await;
+    assert_eq!(m.texts().len(), 1);
+    t.note_question("s");
+    tokio::time::sleep(Duration::from_millis(5100)).await; // passa a janela de 5 s entre avisos
+    t.handle_notification_event(&waiting("Claude needs your permission to use AskUserQuestion")).await;
+    assert_eq!(m.texts().len(), 1);
+}

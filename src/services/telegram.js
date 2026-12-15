@@ -65,6 +65,7 @@ class TelegramNotifier {
   constructor(getConfig, stateFile = null, usage = null) {
     this.getConfig = getConfig;
     this.lastSentByKey = new Map();
+    this.questionAt = new Map(); // sessão do Claude → quando a última pergunta passou pelo app
     this.stateFile = stateFile;
     this.usage = usage; // contador de uso das IAs free (o mesmo do roteador)
     // janela já avisada → quando ela reseta (s); fica em arquivo para o reinício não repetir o alerta
@@ -391,6 +392,13 @@ class TelegramNotifier {
     const now = Date.now();
     const last = this.lastSentByKey.get(dedupeKey) || 0;
     if (now - last < 5000) return;
+
+    // Pergunta do Claude indo pelo Telegram: estes 2 avisos só repetem a mensagem da pergunta.
+    // O de permissão só some se a pergunta passou mesmo pelo app (hook que não dispara ainda avisa).
+    if (ev.kind === "waiting" && ev.provider === "claude" && cfg.remotePermissions !== false) {
+      if (ev.reason === "Esperando sua resposta") return;
+      if (/AskUserQuestion/.test(ev.reason || "") && now - (this.questionAt.get(ev.session?.sessionId) || 0) < 60_000) return;
+    }
 
     if (ev.kind === "waiting") {
       if (!cfg.notifyOnWaiting) return;
