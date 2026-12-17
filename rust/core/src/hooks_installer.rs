@@ -154,6 +154,12 @@ impl HooksInstaller {
         Ok(self.status())
     }
 
+    /// Algum hook aponta para o NOSSO `sender`? (o `uninstall_all` também apaga os do app Node; o desinstalador só o chama se for este)
+    pub fn points_to_sender(&self) -> bool {
+        let needle = self.sender.to_string_lossy().replace('\\', "/").to_lowercase();
+        [&self.agy_path, &self.claude_path].iter().any(|p| std::fs::read_to_string(p).is_ok_and(|s| s.replace("\\\\", "/").to_lowercase().contains(&needle)))
+    }
+
     pub fn uninstall_all(&self) -> Result<HooksStatus> {
         if self.agy_path.exists() {
             let mut agy = read_object(&self.agy_path)?;
@@ -202,6 +208,18 @@ mod tests {
     }
     fn cmds(entries: &Value) -> Vec<String> {
         entries.as_array().unwrap().iter().flat_map(|e| e["hooks"].as_array().unwrap().iter().map(|h| h["command"].as_str().unwrap().to_string())).collect()
+    }
+
+    #[test]
+    fn so_reconhece_hook_que_aponta_para_este_sender() {
+        let (_d, i) = setup();
+        assert!(!i.points_to_sender()); // nada instalado
+        write(&i.claude_path, json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "node C:/x/ai-pulse-bar/scripts/hook-sender.mjs --claude"}]}]}}));
+        assert!(!i.points_to_sender()); // hook do app Node: não é nosso sender
+        i.install_all(47891).unwrap();
+        assert!(i.points_to_sender());
+        let outro = HooksInstaller::for_home(_d.path(), PathBuf::from("D:\\Portatil\\ai-pulse-bar-hook.exe"));
+        assert!(!outro.points_to_sender()); // instalação em outra pasta
     }
 
     #[test]

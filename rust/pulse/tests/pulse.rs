@@ -210,7 +210,7 @@ fn app_fechado_sem_git_e_modo_interativo(rt: &tokio::runtime::Runtime) {
 
     let (code, out) = pulse(&w, &[], "/ajuda\n/dry corrige o bug no a.js\n/cota\n/sair\n");
     assert_eq!(code, 0, "{out}");
-    for s in ["pulse v0.4.0", "Claude 5h 10% · semana 10%", "/dry pedido", "Executa: sonnet (claude)", "● Claude 5h 10%"] {
+    for s in [format!("pulse v{}", env!("CARGO_PKG_VERSION")).as_str(), "Claude 5h 10% · semana 10%", "/dry pedido", "Executa: sonnet (claude)", "● Claude 5h 10%"] {
         assert!(out.contains(s), "faltou {s:?} em {out}");
     }
     assert!(calls(w.ctl.path()).is_empty());

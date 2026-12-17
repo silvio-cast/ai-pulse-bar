@@ -1,6 +1,6 @@
 [package]
 name = "aipulse-pulse"
-version = "0.4.0"
+version.workspace = true
 edition = "2021"
 description = "pulse: roteador de IAs no terminal (usa o Pool de IAs do AI Pulse Bar)"
 

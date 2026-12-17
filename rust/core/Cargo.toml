@@ -1,6 +1,6 @@
 [package]
 name = "aipulse-core"
-version = "0.4.0"
+version.workspace = true
 edition = "2021"
 description = "Núcleo do AI Pulse Bar: estado, hooks, Telegram e uso das IAs free"
 

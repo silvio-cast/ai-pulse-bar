@@ -1,6 +1,6 @@
 [package]
 name = "aipulse-hook-sender"
-version = "0.4.0"
+version.workspace = true
 edition = "2021"
 description = "Ponte rápida entre os hooks do Claude Code/Antigravity e o AI Pulse Bar"
 

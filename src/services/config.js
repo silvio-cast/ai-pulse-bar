@@ -51,7 +51,7 @@ const DEFAULT_CUSTOM_PROVIDERS = [
 const DEFAULT_CONFIG = {
   hookPort: 47891,
   barPosition: null,
-  quotaIntervalSecs: 60,
+  quotaIntervalSecs: 120,
   startWithWindows: true,
   antigravity: {
     enterpriseUnlimited: true,

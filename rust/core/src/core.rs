@@ -159,13 +159,13 @@ impl Core {
         vec![events, tick]
     }
 
-    /// Liga a leitura das cotas: Antigravity a cada 8 s, Claude a cada `quotaIntervalSecs` (padrão 60, mínimo 30).
+    /// Liga a leitura das cotas: Antigravity a cada 8 s, Claude a cada `quotaIntervalSecs` (padrão 120, mínimo 60).
     /// A primeira leitura de cada um é imediata. Mostra já a última cota conhecida do Claude (velha) até chegar a nova.
     pub fn start_pollers(&self) -> Vec<JoinHandle<()>> {
         let p = self.pollers.clone();
         p.running.store(true, Ordering::SeqCst);
-        if let Some(mut last) = p.claude.last() {
-            last["stale"] = json!(true);
+        let last = p.claude.stale_or("Aguardando a primeira leitura", Value::Null);
+        if !last.is_null() {
             self.store.lock().unwrap().update_quota("claude", &last);
         }
         let ag = p.clone();
@@ -178,7 +178,7 @@ impl Core {
         let claude = tokio::spawn(async move {
             loop {
                 p.refresh_claude().await;
-                let secs = p.config.read().unwrap()["quotaIntervalSecs"].as_f64().filter(|s| *s > 0.0).unwrap_or(60.0).max(30.0);
+                let secs = p.config.read().unwrap()["quotaIntervalSecs"].as_f64().filter(|s| *s > 0.0).unwrap_or(120.0).max(60.0);
                 tokio::time::sleep(Duration::from_secs_f64(secs)).await;
             }
         });

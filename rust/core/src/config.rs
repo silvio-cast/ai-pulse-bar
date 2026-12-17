@@ -14,7 +14,7 @@ pub fn default_config() -> Value {
     json!({
         "hookPort": 47891,
         "barPosition": null,
-        "quotaIntervalSecs": 60,
+        "quotaIntervalSecs": 120,
         "startWithWindows": true,
         "antigravity": {
             "enterpriseUnlimited": true,

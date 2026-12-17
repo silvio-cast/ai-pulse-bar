@@ -1,6 +1,6 @@
 [package]
 name = "aipulse-app"
-version = "0.4.0"
+version.workspace = true
 edition = "2021"
 description = "Casca Tauri do AI Pulse Bar: barra, painel, bandeja e IPC sobre o núcleo Rust"
 build = "build.rs"
@@ -16,7 +16,7 @@ tauri = { version = "2", features = ["tray-icon", "custom-protocol"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["time", "sync"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_Security"] }
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }

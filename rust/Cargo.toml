@@ -1,3 +1,7 @@
 [workspace]
 members = ["core", "hook-sender", "app", "pulse"]
 resolver = "2"
+
+# versão única: os 4 crates herdam daqui; package.json tem de ser igual (teste em core/tests/version.rs)
+[workspace.package]
+version = "0.5.0"

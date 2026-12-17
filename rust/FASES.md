@@ -9,7 +9,7 @@ A interface atual (`src/renderer/*.html|js`) é reaproveitada. O app Node contin
 | 2 | Cotas e hooks no núcleo: leitura da cota do Claude e do Antigravity, calibração, instalador de hooks, `hook-sender` em Rust, temporizadores | **feita** |
 | 3 | Casca Tauri: barra, painel, bandeja, IPC. **Corrigir a barra que sai do lugar (fica acima da barra de tarefas) e deixar as bordas arredondadas** | **feita** |
 | 4 | Roteador (classify, policy, engine, git, claude-cli, sensitive) e o comando `pulse` em Rust | **feita** |
-| 5 | Empacotar: instalador/`.exe` portátil, zip, README, ícone final, release | próxima |
+| 5 | Empacotar: instalador NSIS, zip portátil, README, ícone final, versão única (release só a pedido) | **feita** |
 
 ## Estado depois da fase 1
 
@@ -73,7 +73,7 @@ Validado com o app Node fechado (captura de tela): barra dentro da faixa da barr
 - Cabeçalho do painel não arrasta (`-webkit-app-region` não existe no Tauri); o painel é posicionado pelo app.
 - O autostart só é gravado quando o usuário muda a opção no painel (o Node regravava a cada abertura; faria o app de desenvolvimento entrar no Run). Cada app usa um nome de valor diferente no Run: com os dois ligados, o 2º a subir sai calado (`--autostart`).
 - Com hooks do Node já instalados, o app Rust não reinstala (`status()` reconhece o `hook-sender.mjs`). "Reinstalar hooks" no painel aponta para o `ai-pulse-bar-hook.exe` ao lado do exe em uso (em dev: `target/debug`).
-- Ícone do app/bandeja: círculo com degradê (`app/icons/make-icon.js` gera o `.ico`); trocar por arte final na fase 5.
+- Ícone do app/bandeja: círculo com degradê (`app/icons/make-icon.js` gera o `.ico`); resolvido na fase 5.
 
 ### Para o usuário validar (não dá sem uma pessoa)
 
@@ -113,6 +113,41 @@ Testes sem tocar em nada real: `core/tests/engine.rs` e `pulse/tests/pulse.rs` u
 ### Para o usuário validar (fase 4)
 
 `pulse.exe` com o Claude real: pergunta rápida, pergunta sobre o projeto, trabalho de código pequeno e grande com Manter/Descartar **no terminal e no Telegram** (com o app Node ou Rust aberto); IA paga do Pool com `api: "anthropic"` (DeepSeek/Kimi/GLM) no `pulse` e no botão "Testar" do painel Rust (não deve piscar janela de console); IAs free reais; Ctrl+C durante a execução e durante o Manter/Descartar; spinner, cores e caixa de digitação no Windows Terminal e no console antigo (conhost).
+
+## Estado depois da fase 5 (a última)
+
+Workspace com os mesmos 4 crates, agora com **versão única 0.5.0** (`[workspace.package]` em `rust/Cargo.toml`; `tauri.conf.json` sem `version`; `core/tests/version.rs` confere com `package.json` e `package-lock.json`). Teste: `cd rust && cargo test` = **120 testes** (111 da fase 4 + 2 do Telegram feitos em paralelo por outra sessão + 7 novos: 4 de `setup` + 1 de registro em chave de teste, 1 de `points_to_sender`, 1 de versão); `cargo clippy --all-targets --workspace` limpo; `npm test` = 20.
+Empacotar: `powershell -File rust/scripts/package.ps1` → `rust/dist/` (`AI-Pulse-Bar_<v>_x64-setup.exe` ~7,3 MB e `AI-Pulse-Bar_<v>_x64-portable.zip` ~7,8 MB). 1ª vez baixa NSIS e WebView2 bootstrapper (cache em `%LOCALAPPDATA%\tauri`); o CLI vem de `npx @tauri-apps/cli@2.13.1` (não mexe no package.json). Build release completo ~9 min.
+
+| Peça | O que faz |
+|------|-----------|
+| `app/tauri.bundle.json` | Config SÓ do empacotamento (passada com `-c`): NSIS `currentUser`, `externalBin` dos 2 outros .exe, `embedBootstrapper` do WebView2, PT-BR. **Fora do `tauri.conf.json` de propósito**: o `tauri-build` valida `externalBin` no `build.rs`, e `cargo test` quebraria num clone limpo |
+| `app/windows/hooks.nsh` | `POSTINSTALL`: `ai-pulse-bar.exe --setup-install`. `PREUNINSTALL` (fora de `/UPDATE`): pergunta se remove os hooks (silencioso = sim) e chama `--setup-uninstall [--remove-hooks]`. Atalhos e valor do Run (`AI Pulse Bar`) já são apagados pelo desinstalador do Tauri; o "apagar dados" dele só toca `%APPDATA%\com.aipulsebar.desktop`, **nunca** `%APPDATA%\ai-pulse-bar` |
+| `app/src/setup.rs` | Lógica testável do instalador: `path_add_front`/`path_remove` (sem caixa, sem `\` final, sem duplicar, não expande `%VAR%`), leitura/gravação do PATH do usuário como `REG_EXPAND_SZ` por `windows-sys` (não por `reg.exe`: o código de página OEM estragaria "Área"), `WM_SETTINGCHANGE`. Flags tratadas em `main()` antes do Tauri e da porta |
+| `core::hooks_installer::points_to_sender` | O `uninstall_all` também apaga os hooks do app Node (marcador `ai-pulse-bar`); o desinstalador só o chama se algum hook aponta para o `ai-pulse-bar-hook.exe` desta instalação |
+| `app/icons/make-icon.js` | Ícone final (quadrado arredondado azul-noite + linha de pulso ciano→violeta), `icon.ico` com 7 tamanhos (16–256) e `icon.png` 512. Bandeja = `app.default_window_icon()` (apagado o desenho provisório em código) |
+| `portable/LEIA-ME.txt`, `scripts/package.ps1` | Conteúdo do zip (3 .exe + LEIA-ME + LICENSE) e o script que gera tudo (apaga o app antes de religar: o bundler "carimba" o .exe do instalador, o do zip sai limpo) |
+
+Decisões: **NSIS, não MSI** (o MSI do Tauri é por máquina e pede administrador; NSIS instala em `%LOCALAPPDATA%\AI Pulse Bar` sem UAC e permite ganchos). **`pulse` mantém o nome**: o instalador põe a pasta na FRENTE do PATH do usuário, e o `pulse.cmd` do npm (`%APPDATA%\npm`) fica depois; `package.json` → `bin` não mudou (o app Node segue igual). Identificador do app mudou para `com.aipulsebar.desktop` (o `.app` conflitava com a extensão do macOS; ainda não havia release).
+
+Validado sem tocar no sistema: build release; conteúdo do zip (5 arquivos); `installer.nsi` gerado (3 `File`, `Delete` dos 3, atalhos, Run, dados só de `com.aipulsebar.desktop`); o portátil rodou numa pasta temporária com `USERPROFILE`/`APPDATA` temporários e `hookPort` 47999 (o app em desenvolvimento do usuário seguiu na 47891): `/health` ok, hooks gravados só na casa temporária apontando para a pasta do zip, `pulse.exe --dry` ok.
+
+### Atalhos conscientes (`shortcut:`) da fase 5
+
+- Sem assinatura de código: SmartScreen avisa (README explica). Assinar exige certificado.
+- Sem atualização automática: atualizar = rodar o instalador novo por cima (o gancho `/UPDATE` mantém PATH e hooks).
+- Portátil não mexe no PATH nem no registro; mover a pasta exige "Reinstalar Hooks".
+- O instalador leva o *bootstrapper* do WebView2 (baixa o runtime só se faltar; precisa de internet nesse caso).
+- Só x64 (sem ARM64).
+- O app Node e o Rust usam a mesma porta e o mesmo bot: um por vez (já era regra). O instalador não fecha nem detecta o app Node.
+
+### Para o usuário validar (fase 5)
+
+Instalar e desinstalar de verdade (registro, PATH, atalhos, Run; o `--setup-install/--setup-uninstall` só foi testado em chave de teste, nunca no PATH real); atualizar por cima (`/UPDATE`); `where pulse` com o `pulse.cmd` do npm instalado; **Windows 10** e **outro PC sem Node/Rust/WebView2**; SmartScreen; o ícone na bandeja a 100%/125%/150% e no instalador; hooks com caminho com espaço (`...\AI Pulse Bar\ai-pulse-bar-hook.exe`) no Claude Code real; "Iniciar com o Windows" depois de instalado.
+
+### O que ainda separa o app Rust de substituir o Node
+
+Nada em código conhecido. Falta o que só uma pessoa valida: as listas "Para o usuário validar" das fases 3, 4 e 5 (Telegram real, Claude real no `pulse`, IAs reais, DPI/monitor secundário, instalação real) e o PR `rust → dev → main` + release. O app Node continua no repositório (`src/`, `bin/`) até lá.
 
 ### Invariantes (não quebre)
 
@@ -161,9 +196,9 @@ Testes sem tocar em nada real: `core/tests/engine.rs` e `pulse/tests/pulse.rs` u
 ### Pendente
 - ~~Razões da calibração sem consumidor~~ → ligadas à política na fase 4 (`policy::with_calibration`), com a metade "política" do teste "calibração: custo da semanal".
 - ~~Testes do roteador de `src/router/policy.test.js`~~ → portados na fase 4 (classificação, grande→Opus, pequena→Sonnet+revisão, código nunca free, pergunta→free, cota apertada, sem margem, 429, criar sistema, arquivo do projeto, sigilosos, Pool, cota do dia, esperas do `RouterEngine` sobrevivem ao reinício).
-- **Fase 5:** empacotar os 3 binários (`ai-pulse-bar.exe`, `ai-pulse-bar-hook.exe` **ao lado** do app, `pulse.exe` no PATH). Por ora: `cargo build --workspace --release` gera os três em `rust/target/release/`.
-- **Fase 5:** o nome `pulse` conflita com o `pulse` do npm (`package.json` → `bin`), se ele estiver instalado/linkado: decidir qual fica no PATH.
-- Ícone ainda é o provisório (`app/icons/make-icon.js`).
+- ~~Fase 5: empacotar os 3 binários~~ → feito (`scripts/package.ps1`).
+- ~~Conflito do nome `pulse` com o npm~~ → PATH do usuário com a nossa pasta na frente (fase 5).
+- ~~Ícone provisório~~ → ícone final (fase 5).
 - Telegram real, Antigravity real e o `pulse` com IAs reais ficam para o usuário (ver as listas "Para o usuário validar").
 
 ---

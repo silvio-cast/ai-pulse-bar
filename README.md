@@ -12,7 +12,7 @@ Barra fininha na barra de tarefas do Windows que mostra, ao vivo, o que o **Clau
 
 ## Roteador no terminal (`pulse`)
 
-Para quem usa IA pelo prompt de comando. Roda na pasta onde você está e usa as IAs cadastradas no Pool do painel.
+Para quem usa IA pelo prompt de comando. Roda na pasta onde você está e usa as IAs cadastradas no Pool do painel. Vem junto com o instalador (`pulse.exe`, já no PATH).
 
 ```bash
 pulse                                    # modo interativo (digite os pedidos, /ajuda para os comandos)
@@ -51,12 +51,50 @@ Quem controla o seu chat do Telegram passa a aprovar comandos no seu PC: mantenh
 
 ## Requisitos
 
-- Windows 10/11
-- [Node.js](https://nodejs.org) 20 ou mais novo
-- [Claude Code](https://docs.claude.com/claude-code) instalado e logado (é ele que o roteador usa para executar)
-- Git, opcional: necessário para o roteador editar código com desfazer
+- Windows 10/11 (precisa do WebView2, que já vem no Windows 11 e no Windows 10 atualizado; o instalador leva o dele)
+- [Claude Code](https://docs.claude.com/claude-code) instalado e logado (é ele que o `pulse` usa para executar)
+- Git, opcional: necessário para o `pulse` editar código com desfazer
+- Node.js 20+ **só** se for rodar o app Node a partir do código-fonte
 
-## Instalação
+## Instalar
+
+Baixe na página de [Releases](https://github.com/silvio-cast/ai-pulse-bar/releases). Os arquivos **não são assinados**: o SmartScreen avisa "O Windows protegeu o computador". Clique em *Mais informações → Executar assim mesmo*.
+
+### Instalador (recomendado)
+
+`AI-Pulse-Bar_<versão>_x64-setup.exe`. Instala só para o seu usuário, **sem pedir administrador**, em `%LOCALAPPDATA%\AI Pulse Bar`:
+
+- `ai-pulse-bar.exe` (o app), `ai-pulse-bar-hook.exe` (ponte dos hooks) e `pulse.exe`, lado a lado;
+- atalhos no Menu Iniciar e na Área de Trabalho;
+- a pasta entra no **PATH do usuário**, para o `pulse` funcionar em qualquer terminal novo (abra um terminal novo depois de instalar).
+
+Atualizar = rodar o instalador da versão nova por cima. Seus dados e hooks ficam como estão.
+
+### Versão portátil
+
+`AI-Pulse-Bar_<versão>_x64-portable.zip`: extraia a pasta inteira onde quiser e abra `ai-pulse-bar.exe`. Não mexe no registro nem no PATH (para usar o `pulse` em qualquer pasta, ponha a pasta no PATH). Se mover a pasta depois, use **Telegram & Config → Reinstalar Hooks**: os hooks apontam para o caminho dela.
+
+### Primeiro uso
+
+1. Abra o **AI Pulse Bar**. A barra aparece na barra de tarefas; clique nela para abrir o painel (ou use o ícone da bandeja).
+2. Os **hooks** do Claude Code (`~/.claude/settings.json`) e do Antigravity (`~/.gemini/config/hooks.json`) são instalados sozinhos na primeira abertura, se ainda não existirem. Para reinstalar: **Telegram & Config → Reinstalar Hooks**. Reinstale ao atualizar de uma versão anterior à 0.4.0 (entrou o hook de permissão).
+3. Em **Pool de IAs**, cadastre as IAs com chave própria e use **Testar**.
+4. Em **Telegram & Config**, informe Bot Token e Chat ID (veja [Telegram](#telegram)).
+5. Para abrir com o Windows, ative a opção no painel.
+
+### Migrar do app Node
+
+O app Rust usa a **mesma configuração e os mesmos dados** (`%APPDATA%\ai-pulse-bar`) do app Node: não é preciso reconfigurar nada. Só **um app roda por vez**: os dois usam a porta 47891 e leem o mesmo bot do Telegram. Feche o app Node (e tire "iniciar com o Windows" dele) antes de abrir o novo. Se o app Node já tinha instalado os hooks, o novo os mantém até você clicar em **Reinstalar Hooks** (aí passam a apontar para o `ai-pulse-bar-hook.exe`).
+
+**`pulse` do npm x `pulse` novo:** se você usou `npm link`, existe um `pulse.cmd` em `%APPDATA%\npm`. O instalador põe a pasta do app **na frente** do PATH, então o `pulse` novo vence. Confira com `where pulse` (a primeira linha é a que roda). Para tirar o antigo: `npm unlink -g ai-pulse-bar`.
+
+### Desinstalar
+
+*Configurações → Aplicativos → AI Pulse Bar → Desinstalar*. Ele remove os programas, os atalhos, a entrada no PATH e o "iniciar com o Windows", e pergunta se remove também os hooks do Claude Code/Antigravity que apontam para este app (os do app Node ou de outros programas não são tocados). A configuração em `%APPDATA%\ai-pulse-bar` **fica** (tokens e chaves inclusive): apague a pasta se quiser tirar tudo. Na versão portátil, feche o app (bandeja → Sair) e apague a pasta; os hooks continuam nos dois arquivos acima: apague as entradas com `ai-pulse-bar-hook.exe`.
+
+## Do código-fonte
+
+App Node (Electron), o original:
 
 ```bash
 git clone https://github.com/silvio-cast/ai-pulse-bar.git
@@ -65,31 +103,28 @@ npm install
 npm start
 ```
 
-Para ter o comando `pulse` em qualquer pasta, rode uma vez dentro da pasta do projeto:
+Para ter o `pulse` do Node em qualquer pasta: `npm link` (veja acima o conflito de nome com o `pulse` do instalador).
 
-```bash
-npm link
-```
+App Rust (precisa de [Rust](https://rustup.rs)): `cd rust && cargo build --workspace --release` gera os três `.exe` em `rust/target/release/`. Para gerar o instalador e o zip: `powershell -File rust/scripts/package.ps1` (resultado em `rust/dist/`; a primeira vez baixa o NSIS).
 
-Na primeira execução, os hooks do Claude Code (`~/.claude/settings.json`) e do Antigravity (`~/.gemini/config/hooks.json`) são instalados sozinhos. Para reinstalar (necessário ao atualizar para a 0.4.0, por causa do hook de permissão), use **Telegram & Config → Reinstalar Hooks**.
-
-Para iniciar com o Windows, ative a opção no painel. Para reiniciar o app, dê dois cliques em `Iniciar-AI-Pulse.bat`. Ele fecha só esta instância; os outros apps continuam abertos.
+Para reiniciar o app Node, dê dois cliques em `Iniciar-AI-Pulse.bat`. Ele fecha só esta instância; os outros apps continuam abertos.
 
 ## Testes
 
 ```bash
-npm test
+npm test                 # roteador do app Node
+cd rust && cargo test    # núcleo, hooks, Telegram, roteador, casca e pulse (nenhum teste usa o Claude, o bot ou as chaves reais)
 ```
 
 ## Estrutura
 
 ```
-src/main.js            processo principal (janelas, IPC, timers)
-src/services/          cotas, hooks, servidor local (127.0.0.1:47891), Telegram, config
-bin/pulse.js           comando pulse (roteador no terminal)
-src/router/            roteador: classify → policy (decisão pura, testável) → engine (execução)
-src/renderer/          barra e painel
-scripts/hook-sender.mjs  ponte dos hooks para o app
+src/                     app Node: main.js, services/ (cotas, hooks, servidor 127.0.0.1:47891, Telegram, config), router/, renderer/ (barra e painel)
+bin/pulse.js             comando pulse do app Node
+scripts/hook-sender.mjs  ponte dos hooks do app Node
+rust/core/               núcleo em Rust (estado, hooks, Telegram, IAs free, roteador)
+rust/app/                casca Tauri (reaproveita src/renderer); rust/hook-sender/ e rust/pulse/ são os outros 2 executáveis
+rust/scripts/package.ps1 instalador + zip portátil;  rust/FASES.md = histórico da migração
 ```
 
 ## Licença

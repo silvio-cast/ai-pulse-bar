@@ -89,6 +89,12 @@ impl Decisions {
                 let Some(p) = self.pending.lock().unwrap().remove(&format!("{id}.{qi}")) else {
                     return Decision::err("Essa pergunta já expirou ou foi respondida.");
                 };
+                if oi == "x" {
+                    // resposta escrita ("✏️ Outra resposta")
+                    let text = rest.get(2).copied().unwrap_or("");
+                    let _ = p.tx.send(format!("x:{text}"));
+                    return Decision::ok(Some(&format!("✅ {}", cut_chars(text, 60))));
+                }
                 let label = if oi == "t" {
                     "💻 Respondida no terminal".to_string()
                 } else {
@@ -255,8 +261,14 @@ impl Decisions {
                     return json!({});
                 }
             };
-            let Some(picked) = choice.parse::<usize>().ok().and_then(|n| options.get(n)) else { return json!({}) }; // "t": terminal
-            answers.insert(q["question"].as_str().unwrap_or("").to_string(), picked["label"].clone());
+            let picked = match choice.strip_prefix("x:") {
+                Some(text) => Value::String(text.into()),
+                None => match choice.parse::<usize>().ok().and_then(|n| options.get(n)) {
+                    Some(o) => o["label"].clone(),
+                    None => return json!({}), // "t": terminal
+                },
+            };
+            answers.insert(q["question"].as_str().unwrap_or("").to_string(), picked);
         }
         let mut input = p["tool_input"].clone();
         input["answers"] = Value::Object(answers);

@@ -1,6 +1,6 @@
 {
   "name": "ai-pulse-bar",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Animated Windows taskbar monitor for Antigravity & Claude Code with live agent status, quotas, and Telegram notifications",
   "main": "src/main.js",
   "bin": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "electron .",
-    "test": "node --test src/router/policy.test.js"
+    "test": "node --test src/router/policy.test.js src/renderer/quota-alert.test.js"
   },
   "dependencies": {},
   "devDependencies": {

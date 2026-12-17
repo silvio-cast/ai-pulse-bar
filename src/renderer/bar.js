@@ -102,6 +102,9 @@ function render(data) {
   }
 
   // Dynamic 5h + Weekly/Daily Quota of the CURRENT Active AI!
+  let stale = false;
+  let staleWhy = "";
+  let detailTip = "";
   if (activeId === "antigravity") {
     const ent = Boolean(config?.antigravity?.enterpriseUnlimited);
     const aq = snapshot.antigravity?.quota || {};
@@ -124,6 +127,14 @@ function render(data) {
     }
   } else if (activeId === "claude") {
     const cq = snapshot.claude?.quota || {};
+    // uma consulta que falha ou ainda não chegou não é notícia: só avisa quando o dado já tem mais de 5 min
+    stale = cq.stale === true && Date.now() / 1000 - (cq.fetchedAt || 0) > 300;
+    staleWhy = cq.lastError || "";
+    detailTip = [
+      cq.weeklyOpusPct != null ? `Opus na semana: ${Math.round(cq.weeklyOpusPct)}%` : "",
+      cq.weeklySonnetPct != null ? `Sonnet na semana: ${Math.round(cq.weeklySonnetPct)}%` : "",
+      cq.extraUsage ? "Uso extra ativado" : "",
+    ].filter(Boolean).join("\n");
     if (cq.fiveHourPct != null) {
       const p5 = Math.round(cq.fiveHourPct);
       const p7 = cq.weeklyPct != null ? Math.round(cq.weeklyPct) : 0;
@@ -154,6 +165,15 @@ function render(data) {
     qPrimaryBar.style.width = `${Math.min(100, Math.max(0, p1))}%`;
     qSecondaryBar.style.width = `${Math.min(100, Math.max(0, p2))}%`;
   }
+
+  poolBtn.classList.toggle("stale", stale);
+  poolBtn.title = [
+    stale ? `Cota desatualizada (${staleWhy || "sem resposta"})` : "",
+    detailTip,
+    "Clique para abrir o Pool de todas as IAs",
+  ].filter(Boolean).join("\n");
+
+  notifyQuota(snapshot.claude?.quota || {}, config);
 
   if (config?.telegram?.enabled && config?.telegram?.botToken && config?.telegram?.chatId) {
     tgDot.classList.remove("hidden");

@@ -181,11 +181,16 @@ async fn perguntas_do_claude_code_respondidas_pelo_telegram() {
     assert_eq!(out["updatedInput"]["answers"], json!({"Linguagem?": "Go", "Zip?": "Código"}));
     assert_eq!(out["updatedInput"]["questions"], input["questions"]); // o resto da entrada volta inteiro
 
-    // "Responder no terminal" → {}
+    // "✏️ Outra resposta" (no lugar do "Responder no terminal"): o texto escrito vira a resposta
     let h = ask(input.clone());
     wait_until(|| e.mock.texts().len() == 3).await;
-    assert_eq!(click(&e.core, &button(&e.mock, 2, 0)).label.as_deref(), Some("💻 Respondida no terminal"));
-    assert_eq!(h.await.unwrap(), json!({}));
+    let w = button(&e.mock, 2, 0);
+    assert!(w.ends_with(":0:w"), "{w}");
+    let id = w.split(':').nth(1).unwrap().to_string();
+    assert_eq!(e.core.decisions.decide("ask", &id, &["0", "x", "Zig, por favor"]).label.as_deref(), Some("✅ Zig, por favor"));
+    wait_until(|| e.mock.texts().len() == 4).await;
+    click(&e.core, &button(&e.mock, 0, 0));
+    assert_eq!(h.await.unwrap()["updatedInput"]["answers"], json!({"Linguagem?": "Zig, por favor", "Zip?": "Código"}));
 
     // multiSelect não vai pelo Telegram: só um aviso para responder no terminal, sem botões
     let n = e.mock.texts().len();

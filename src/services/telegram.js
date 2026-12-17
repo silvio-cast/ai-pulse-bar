@@ -61,11 +61,15 @@ function cut(text, max) {
   return head.slice(0, Math.max(head.lastIndexOf("\n"), max / 2)).trimEnd() + "\n…";
 }
 
+// Segundo aviso de cota (o primeiro é `quotaWarningThreshold`).
+const CRITICAL_PCT = 95;
+
 class TelegramNotifier {
   constructor(getConfig, stateFile = null, usage = null) {
     this.getConfig = getConfig;
     this.lastSentByKey = new Map();
     this.questionAt = new Map(); // sessão do Claude → quando a última pergunta passou pelo app
+    this.writing = null; // pergunta esperando a resposta escrita: { id, qi, messageId }
     this.stateFile = stateFile;
     this.usage = usage; // contador de uso das IAs free (o mesmo do roteador)
     // janela já avisada → quando ela reseta (s); fica em arquivo para o reinício não repetir o alerta
@@ -244,14 +248,14 @@ class TelegramNotifier {
     });
   }
 
-  // Uma pergunta do AskUserQuestion: opções como botões (a descrição vai no texto) + saída para o terminal.
+  // Uma pergunta do AskUserQuestion: opções como botões (a descrição vai no texto) + resposta escrita.
   async sendQuestion(id, i, q, total) {
     const opts = q.options.map((o, n) => `${n + 1}. <b>${escapeHtml(o.label)}</b>${o.description ? ` — ${escapeHtml(o.description)}` : ""}`);
     const text =
       `❓ <b>Claude Code pergunta</b>${total > 1 ? ` (${i + 1}/${total})` : ""}\n` +
       `${q.header ? `🏷 ${escapeHtml(q.header)}\n` : ""}\n<b>${escapeHtml(q.question)}</b>\n\n${opts.join("\n")}`;
     const rows = q.options.map((o, n) => [{ text: `${n + 1}. ${String(o.label).slice(0, 50)}`, callback_data: `ask:${id}:${i}:${n}` }]);
-    rows.push([{ text: "💻 Responder no terminal", callback_data: `ask:${id}:${i}:t` }]);
+    rows.push([{ text: "✏️ Outra resposta", callback_data: `ask:${id}:${i}:w` }]);
     return this.sendMessage(text.slice(0, 4000), null, null, { reply_markup: { inline_keyboard: rows } });
   }
 
@@ -307,16 +311,27 @@ class TelegramNotifier {
         }
         for (const u of json.result || []) {
           this.updateOffset = u.update_id + 1;
-          if (u.message) await this._onMessage(u.message, cfg).catch(() => {});
+          if (u.message) await this._onMessage(u.message, cfg, onDecision).catch(() => {});
           if (u.callback_query) await this._onCallback(u.callback_query, cfg, onDecision).catch(() => {});
         }
       }
     })();
   }
 
-  async _onMessage(msg, cfg) {
+  async _onMessage(msg, cfg, onDecision) {
     // só o chat configurado manda comando
-    if (String(msg.chat?.id) !== String(cfg.chatId) || !String(msg.text || "").startsWith("/")) return;
+    if (String(msg.chat?.id) !== String(cfg.chatId)) return;
+    const text = String(msg.text || "").trim();
+    if (!text.startsWith("/")) {
+      // texto solto só vale depois do "✏️ Outra resposta": vira a resposta daquela pergunta
+      const w = this.writing;
+      if (!w || !text) return;
+      this.writing = null;
+      const res = await onDecision("ask", w.id, w.qi, "x", text);
+      if (res.ok) await this.markDecided(w.messageId, res.label);
+      await this.sendMessage(res.ok ? "✅ Resposta enviada ao Claude Code" : `⚠️ ${res.error}`);
+      return;
+    }
     if (cfg.chatCommands === false) return;
     const reply = await this.handleCommand(msg.text).catch((e) => `⚠️ ${escapeHtml(String(e.message || e))}`);
     await this.sendMessage(reply);
@@ -329,6 +344,13 @@ class TelegramNotifier {
       return;
     }
     const [action, id, ...rest] = String(cq.data || "").split(":");
+    if (action === "ask" && rest[1] === "w") {
+      // botões ficam: dá para desistir e tocar numa opção
+      this.writing = { id, qi: rest[0], messageId: cq.message.message_id };
+      await this._api("answerCallbackQuery", { callback_query_id: cq.id, text: "✏️ Escreva sua resposta" }).catch(() => {});
+      await this.sendMessage("✏️ Escreva sua resposta e mande aqui no chat.", null, null, { reply_markup: { force_reply: true, input_field_placeholder: "Sua resposta" } });
+      return;
+    }
     let res;
     try {
       res = await onDecision(action, id, ...rest);
@@ -455,17 +477,21 @@ class TelegramNotifier {
     for (const w of windows) {
       if (w.pct == null || w.pct < threshold) continue;
       const windowKey = `${provider}:${w.id}:${w.resetsAt || "win"}`;
-      if (this.quotaWarned[windowKey]) continue;
+      // 2º nível: quem pula direto para 95% recebe só o aviso crítico
+      const critical = w.pct >= CRITICAL_PCT && threshold < CRITICAL_PCT;
+      if (this.quotaWarned[critical ? `${windowKey}:crit` : windowKey]) continue;
       const nowS = Date.now() / 1000;
       for (const [k, until] of Object.entries(this.quotaWarned)) if (until < nowS) delete this.quotaWarned[k];
       // sem horário de reset: esquece em 7 dias
-      this.quotaWarned[windowKey] = w.resetsAt || nowS + 7 * 86_400;
+      const until = w.resetsAt || nowS + 7 * 86_400;
+      this.quotaWarned[windowKey] = until;
+      if (critical) this.quotaWarned[`${windowKey}:crit`] = until;
       writeJson(this.stateFile, this.quotaWarned);
       const reset = w.resetsAt
         ? `\n🔄 Reseta em ${new Date(w.resetsAt * 1000).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`
         : "";
       await this.sendMessage(
-        `⚠️ <b>Alerta de Cota — ${label}</b>\n` +
+        `${critical ? "🚨" : "⚠️"} <b>${critical ? "Cota quase no fim" : "Alerta de Cota"} — ${label}</b>\n` +
           `📊 ${w.name} atingiu <b>${Math.round(w.pct)}%</b>!${reset}`
       );
     }

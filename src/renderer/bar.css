@@ -335,3 +335,12 @@ body {
 .hidden {
   display: none !important;
 }
+
+/* Cota do Claude que não pôde ser atualizada: números apagados, sublinhado tracejado */
+.quota-zone.stale .q-col {
+  opacity: 0.55;
+}
+.quota-zone.stale .q-text {
+  text-decoration: underline dashed;
+  text-underline-offset: 2px;
+}

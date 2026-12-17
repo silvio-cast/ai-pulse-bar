@@ -1,0 +1,19 @@
+AI Pulse Bar (versão portátil)
+
+Como usar
+  1. Extraia a pasta inteira onde quiser (ex.: C:\Ferramentas\AI-Pulse-Bar). Os 3 arquivos têm de ficar juntos.
+  2. Feche o app Node, se estiver aberto (só um AI Pulse Bar roda por vez).
+  3. Dê dois cliques em ai-pulse-bar.exe. A barra aparece na barra de tarefas; clique nela para abrir o painel.
+
+Arquivos
+  ai-pulse-bar.exe        o app (barra, painel, bandeja)
+  ai-pulse-bar-hook.exe   ponte dos hooks do Claude Code e do Antigravity (nao apague, nao mova)
+  pulse.exe               roteador de IAs no terminal: rode pelo caminho completo ou ponha esta pasta no PATH
+
+Seus dados continuam em %APPDATA%\ai-pulse-bar (config.json etc.), os mesmos do app Node.
+Os hooks apontam para esta pasta. Se mover a pasta, abra o painel > Telegram & Config > Reinstalar Hooks.
+Precisa do WebView2 (já vem no Windows 11 e no Windows 10 atualizado).
+Para remover: feche o app (bandeja > Sair), apague a pasta e, se quiser, as entradas "ai-pulse-bar-hook.exe" em ~\.claude\settings.json e ~\.gemini\config\hooks.json
+e o item "AI Pulse Bar" de "Iniciar com o Windows" (Configurações > Aplicativos > Inicialização).
+
+Documentação completa: README do projeto.

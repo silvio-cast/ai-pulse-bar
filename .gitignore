@@ -10,3 +10,4 @@ Thumbs.db
 # Rust
 rust/target/
 rust/app/gen/
+rust/dist/

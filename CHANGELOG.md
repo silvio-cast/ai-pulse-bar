@@ -2,6 +2,30 @@
 
 Mudanças de cada versão. Formato: [SemVer](https://semver.org/lang/pt-BR/). `MAIOR.MENOR.CORREÇÃO`.
 
+
+## [0.5.0] - Não lançado
+
+App em Rust (Tauri): um `.exe` que se instala sem Node, Electron nem o repositório. O app Node continua funcionando, com a mesma configuração.
+
+### Instalar
+- **Instalador do Windows** (NSIS, por usuário, sem pedir administrador): instala `ai-pulse-bar.exe`, `ai-pulse-bar-hook.exe` e `pulse.exe` lado a lado, cria os atalhos e põe a pasta no PATH do usuário (na frente, para o `pulse` novo ganhar do `pulse.cmd` do npm). Desinstala limpo: programas, atalhos, PATH e "iniciar com o Windows"; pergunta se remove também os hooks, e só remove os que apontam para este app (os do app Node ficam). A configuração em `%APPDATA%\ai-pulse-bar` nunca é apagada.
+- **Versão portátil** (zip): os 3 programas e um LEIA-ME; roda de qualquer pasta.
+- Ícone novo (linha de pulso em degradê) no app, na bandeja, nos atalhos e no instalador.
+- Gerados por `rust/scripts/package.ps1`. Os arquivos não são assinados (o SmartScreen avisa).
+
+### O que o app Rust faz (mesmo comportamento do Node)
+- Barra e painel (reaproveitam `src/renderer`), bandeja, cotas do Claude e do Antigravity, hooks, Telegram e Pool de IAs.
+- `pulse` no terminal, com o mesmo roteador (classificação, política de cota, revisão, Manter/Descartar no terminal ou no Telegram).
+- **Barra no lugar certo:** acompanha mudança de DPI, resolução e posição da barra de tarefas, em vez de ficar acima dela. Cantos arredondados.
+- Dois apps ao mesmo tempo não rodam: o segundo avisa e sai (porta 47891 e polling do Telegram são exclusivos).
+
+### Melhorias sobre o Node
+- O instalador de hooks não sobrescreve um `settings.json`/`hooks.json` ilegível e só remove o nosso handler de uma entrada compartilhada.
+- `git diff -z`: arquivo sigiloso com acento no nome (`seção/chave.pem`) agora é reconhecido e revertido.
+- O `pulse` ignora o proxy do sistema ao falar com `127.0.0.1`.
+
+### Versão
+- Uma versão só: os 4 crates Rust herdam de `rust/Cargo.toml` e um teste confere com o `package.json`.
 ## [0.4.0] - 2026-12-11
 
 Telegram de verdade: o aviso de "terminou" traz o que o agente respondeu, as IAs free respondem pelo bot e dá para decidir permissões e perguntas do Claude Code de longe.

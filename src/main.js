@@ -238,12 +238,16 @@ const approvals = new Map(); // id → { decision, messageId, at }
 // Permissões do Claude Code esperando Permitir/Negar: o hook fica pendurado até o clique ou o prazo.
 const permissions = new Map(); // id → { resolve, timer, messageId }
 
-function decideFromTelegram(action, id, qi, oi) {
+function decideFromTelegram(action, id, qi, oi, text) {
   if (action === "ask") {
     const q = permissions.get(`${id}.${qi}`);
     if (!q) return { ok: false, error: "Essa pergunta já expirou ou foi respondida." };
     clearTimeout(q.timer);
     permissions.delete(`${id}.${qi}`);
+    if (oi === "x") {
+      q.resolve(`x:${text}`); // resposta escrita ("✏️ Outra resposta")
+      return { ok: true, label: `✅ ${text.slice(0, 60)}` };
+    }
     q.resolve(oi);
     return { ok: true, label: oi === "t" ? "💻 Respondida no terminal" : `✅ ${q.labels[Number(oi)] || "Respondida"}` };
   }
@@ -291,12 +295,13 @@ async function askQuestions(p, id, cfg) {
       }, Math.max(1000, deadline - Date.now()));
       permissions.set(`${id}.${i}`, { resolve, timer, labels: qs[i].options.map((o) => o.label) });
     });
-    const picked = choice === null || choice === "t" ? null : qs[i].options[Number(choice)];
+    const written = choice?.startsWith("x:") ? choice.slice(2) : null;
+    const picked = written ?? (choice === null || choice === "t" ? null : qs[i].options[Number(choice)]?.label);
     if (!picked) {
       if (choice === null) await telegram.markDecided(sent.messageId, "⌛ Sem resposta: responda no terminal");
       return {}; // terminal responde
     }
-    answers[qs[i].question] = picked.label;
+    answers[qs[i].question] = picked;
   }
   return { behavior: "allow", updatedInput: { ...p.tool_input, answers } };
 }
@@ -607,7 +612,7 @@ app.whenReady().then(async () => {
   agScanTimer = setInterval(() => refreshAntigravity(), 8_000);
   quotaTimer = setInterval(
     () => refreshClaude(),
-    Math.max(30, Number(config.quotaIntervalSecs) || 60) * 1000
+    Math.max(60, Number(config.quotaIntervalSecs) || 120) * 1000
   );
   tickTimer = setInterval(() => store.tick(), 5_000);
 

@@ -142,23 +142,29 @@ pub struct Telegram {
     last_sent: Mutex<HashMap<String, i64>>,
     /// sessão do Claude → quando a última pergunta passou pelo app
     question_at: Mutex<HashMap<String, i64>>,
+    /// pergunta esperando a resposta escrita ("✏️ Outra resposta"): (id, índice, mensagem da pergunta)
+    writing: Mutex<Option<(String, String, Option<i64>)>>,
     usage: Option<Arc<Mutex<UsageTracker>>>,
     ask_provider: Mutex<Option<String>>,
     update_offset: Mutex<Option<i64>>,
     polling: AtomicBool,
 }
 
+/// Segundo aviso de cota (o primeiro é `quotaWarningThreshold`).
+const CRITICAL_PCT: f64 = 95.0;
+
 impl Telegram {
     pub fn new(get_config: GetConfig, state_file: Option<PathBuf>, usage: Option<Arc<Mutex<UsageTracker>>>, api_base: Option<String>) -> Arc<Self> {
         let quota_warned = read_json(state_file.as_deref(), BTreeMap::new());
         Arc::new(Self {
             get_config,
-            http: reqwest::Client::new(),
+            http: crate::util::http_client(Duration::from_secs(30)),
             api_base: api_base.unwrap_or_else(|| DEFAULT_API_BASE.into()).trim_end_matches('/').to_string(),
             state_file,
             quota_warned: Mutex::new(quota_warned),
             last_sent: Mutex::new(HashMap::new()),
             question_at: Mutex::new(HashMap::new()),
+            writing: Mutex::new(None),
             usage,
             ask_provider: Mutex::new(None),
             update_offset: Mutex::new(None),
@@ -311,7 +317,8 @@ impl Telegram {
     /// Resultado + segundos para tentar de novo (só em 429 ou erro de rede).
     async fn send_once(&self, url: &str, body: &Value) -> (SendResult, Option<u64>) {
         match self.http.post(url).timeout(Duration::from_secs(10)).json(body).send().await {
-            Err(e) => (SendResult { ok: false, error: Some(e.to_string()), message_id: None }, Some(1)),
+            // sem a URL: ela carrega o token do bot
+            Err(e) => (SendResult { ok: false, error: Some(e.without_url().to_string()), message_id: None }, Some(1)),
             Ok(resp) => {
                 let status = resp.status();
                 let json: Value = resp.json().await.unwrap_or(Value::Null);
@@ -328,7 +335,7 @@ impl Telegram {
     pub async fn api(&self, method: &str, body: Value, timeout: Duration) -> Result<Value, String> {
         let cfg = self.cfg();
         let url = format!("{}/bot{}/{method}", self.api_base, st(&cfg, "botToken"));
-        let resp = self.http.post(url).timeout(timeout).json(&body).send().await.map_err(|e| e.to_string())?;
+        let resp = self.http.post(url).timeout(timeout).json(&body).send().await.map_err(|e| e.without_url().to_string())?;
         Ok(resp.json().await.unwrap_or(Value::Null))
     }
 
@@ -410,7 +417,7 @@ impl Telegram {
             opts.join("\n")
         );
         let mut rows: Vec<Vec<(String, String)>> = options.iter().enumerate().map(|(n, o)| vec![(format!("{}. {}", n + 1, cut_chars(st(o, "label"), 50)), format!("ask:{id}:{i}:{n}"))]).collect();
-        rows.push(vec![("💻 Responder no terminal".into(), format!("ask:{id}:{i}:t"))]);
+        rows.push(vec![("✏️ Outra resposta".into(), format!("ask:{id}:{i}:w"))]);
         self.send_message(&cut_chars(&text, 4000), Some(Self::buttons(rows))).await
     }
 
@@ -468,7 +475,7 @@ impl Telegram {
                         *this.update_offset.lock().unwrap() = Some(id + 1);
                     }
                     if u.get("message").is_some() {
-                        this.on_message(&u["message"], &cfg).await;
+                        this.on_message(&u["message"], &cfg, &decide).await;
                     }
                     if u.get("callback_query").is_some() {
                         this.on_callback(&u["callback_query"], &cfg, &decide).await;
@@ -478,10 +485,21 @@ impl Telegram {
         }))
     }
 
-    async fn on_message(&self, msg: &Value, cfg: &Value) {
-        let text = st(msg, "text");
+    async fn on_message(&self, msg: &Value, cfg: &Value, decide: &DecideFn) {
+        let text = st(msg, "text").trim();
         // só o chat configurado manda comando
-        if msg["chat"]["id"].to_string().trim_matches('"') != value_text(&cfg["chatId"]) || !text.starts_with('/') {
+        if msg["chat"]["id"].to_string().trim_matches('"') != value_text(&cfg["chatId"]) {
+            return;
+        }
+        if !text.starts_with('/') {
+            // texto solto só vale depois do "✏️ Outra resposta": vira a resposta daquela pergunta
+            let Some((id, qi, mid)) = (if text.is_empty() { None } else { self.writing.lock().unwrap().take() }) else { return };
+            let res = decide("ask", &id, &[qi.as_str(), "x", text]);
+            if res.ok {
+                self.mark_decided(mid, res.label.as_deref().unwrap_or("✅ Respondida")).await;
+            }
+            let reply = if res.ok { "✅ Resposta enviada ao Claude Code".to_string() } else { format!("⚠️ {}", res.error) };
+            self.send_message(&reply, None).await;
             return;
         }
         if cfg["chatCommands"] == false {
@@ -501,6 +519,13 @@ impl Telegram {
         let data = st(cq, "data");
         let parts: Vec<&str> = data.split(':').collect();
         let (action, id) = (parts.first().copied().unwrap_or(""), parts.get(1).copied().unwrap_or(""));
+        if action == "ask" && parts.get(3) == Some(&"w") {
+            // botões ficam: dá para desistir e tocar numa opção
+            *self.writing.lock().unwrap() = Some((id.into(), parts.get(2).copied().unwrap_or("").into(), cq["message"]["message_id"].as_i64()));
+            self.api_quiet("answerCallbackQuery", answer("✏️ Escreva sua resposta".into())).await;
+            self.send_message("✏️ Escreva sua resposta e mande aqui no chat.", Some(json!({"reply_markup": {"force_reply": true, "input_field_placeholder": "Sua resposta"}}))).await;
+            return;
+        }
         let res = decide(action, id, parts.get(2..).unwrap_or(&[]));
         let status = if res.ok {
             res.label.clone().unwrap_or_else(|| if action == "keep" { "✅ Mantido (sem commit)".into() } else { "↩️ Descartado: arquivos restaurados".into() })
@@ -526,7 +551,7 @@ impl Telegram {
         let url = format!("{}/bot{token}/getUpdates?limit=10", self.api_base);
         let resp = match self.http.get(url).timeout(Duration::from_secs(10)).send().await {
             Ok(r) => r,
-            Err(e) => return json!({"ok": false, "error": e.to_string()}),
+            Err(e) => return json!({"ok": false, "error": e.without_url().to_string()}),
         };
         let status = resp.status();
         let json: Value = resp.json().await.unwrap_or(Value::Null);
@@ -631,19 +656,27 @@ impl Telegram {
             let Some(pct) = pct.as_f64().filter(|p| *p >= threshold) else { continue };
             let reset = resets_at.as_f64().filter(|r| *r != 0.0);
             let window_key = format!("{provider}:{id}:{}", reset.map(|r| r.to_string()).unwrap_or_else(|| "win".into()));
+            // 2º nível: quem pula direto para 95% recebe só o aviso crítico
+            let critical = pct >= CRITICAL_PCT && threshold < CRITICAL_PCT;
+            let crit_key = format!("{window_key}:crit");
             {
                 let mut warned = self.quota_warned.lock().unwrap();
-                if warned.contains_key(&window_key) {
+                if warned.contains_key(if critical { &crit_key } else { &window_key }) {
                     continue;
                 }
                 let now_s = now_ms() as f64 / 1000.0;
                 warned.retain(|_, until| *until >= now_s);
                 // sem horário de reset: esquece em 7 dias
-                warned.insert(window_key, reset.unwrap_or(now_s + 7.0 * 86_400.0));
+                let until = reset.unwrap_or(now_s + 7.0 * 86_400.0);
+                warned.insert(window_key, until);
+                if critical {
+                    warned.insert(crit_key, until);
+                }
                 write_json(self.state_file.as_deref(), &*warned);
             }
             let reset_txt = reset.map(|r| format!("\n🔄 Reseta em {}", fmt_reset(r))).unwrap_or_default();
-            self.send_message(&format!("⚠️ <b>Alerta de Cota — {label}</b>\n📊 {name} atingiu <b>{}%</b>!{reset_txt}", pct.round() as i64), None).await;
+            let (icon, head) = if critical { ("🚨", "Cota quase no fim") } else { ("⚠️", "Alerta de Cota") };
+            self.send_message(&format!("{icon} <b>{head} — {label}</b>\n📊 {name} atingiu <b>{}%</b>!{reset_txt}", pct.round() as i64), None).await;
         }
     }
 }

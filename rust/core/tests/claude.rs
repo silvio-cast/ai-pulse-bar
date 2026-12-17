@@ -100,3 +100,97 @@ async fn token_expirado_tenta_renovar_so_se_configurado() {
     c.fetch(&json!({"claude": {"keepLoginAlive": true}}), true).await;
     assert_eq!(f.auth.lock().unwrap().len(), 3); // renovou e tentou de novo
 }
+
+#[tokio::test]
+async fn erro_429_pausa_as_consultas() {
+    let (c, f, _d) = setup(true).await;
+    *f.replies.lock().unwrap() = vec![(429, json!({}))];
+    let cfg = json!({});
+    assert_eq!(c.fetch(&cfg, true).await["error"], "HTTP 429");
+    assert_eq!(c.fetch(&cfg, true).await["error"], "HTTP 429");
+    assert_eq!(f.auth.lock().unwrap().len(), 1, "a segunda consulta nem sai enquanto pausado");
+}
+
+#[tokio::test]
+async fn cota_velha_some_e_janela_resetada_tambem() {
+    let (c, f, dir) = setup(true).await;
+    *f.replies.lock().unwrap() = vec![(200, json!({"five_hour": {"utilization": 10, "resets_at": future(3600)}, "seven_day": {"utilization": 5, "resets_at": future(86400)}})), (500, json!({}))];
+    c.fetch(&json!({}), true).await;
+    assert_eq!(c.fetch(&json!({}), true).await["fiveHourPct"], 10.0); // recente: mostra
+    // cache de 20 min atrás: some; janela de 5h já resetada: some só ela
+    let now = aipulse_core::util::now_ms() as f64 / 1000.0;
+    let cache = |fetched: f64, r5: f64| json!({"fiveHourPct": 10, "weeklyPct": 5, "fiveHourResetsAt": r5, "weeklyResetsAt": now + 86400.0, "status": "ok", "fetchedAt": fetched});
+    let put = |v: Value| std::fs::write(dir.path().join(".ai-pulse-quota-cache.json"), v.to_string()).unwrap();
+    put(cache(now - 1200.0, now + 3600.0));
+    let q = ClaudeUsage::new(dir.path(), None).stale_or("x", Value::Null);
+    assert!(q["fiveHourPct"].is_null() && q["weeklyPct"].is_null());
+    put(cache(now - 60.0, now - 5.0));
+    let q = ClaudeUsage::new(dir.path(), None).stale_or("x", Value::Null);
+    assert!(q["fiveHourPct"].is_null());
+    assert_eq!(q["weeklyPct"], 5);
+}
+
+#[tokio::test]
+async fn token_vencido_nem_chama_a_api() {
+    let (c, f, dir) = setup(true).await;
+    std::fs::write(dir.path().join(".credentials.json"), r#"{"claudeAiOauth":{"accessToken":"FAKE-TOKEN","expiresAt":1000}}"#).unwrap();
+    let q = c.fetch(&json!({}), true).await;
+    assert_eq!(q["status"], "expired");
+    assert!(f.auth.lock().unwrap().is_empty());
+}
+
+async fn custom_server(app: Router) -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+fn with_login() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".credentials.json"), r#"{"claudeAiOauth":{"accessToken":"FAKE-TOKEN"}}"#).unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn nao_segue_redirecionamento() {
+    let hits = Arc::new(Mutex::new(0));
+    let h = hits.clone();
+    let app = Router::new()
+        .route("/usage", get(|| async { (axum::http::StatusCode::FOUND, [("location", "/alvo")], "") }))
+        .route("/alvo", get(move || async move { *h.lock().unwrap() += 1; "{}" }));
+    let base = custom_server(app).await;
+    let dir = with_login();
+    let q = ClaudeUsage::new(dir.path(), Some(format!("{base}/usage"))).fetch(&json!({}), true).await;
+    assert_eq!(q["error"], "HTTP 302");
+    assert_eq!(*hits.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn resposta_gigante_e_descartada() {
+    let app = Router::new().route("/usage", get(|| async { "x".repeat(2 << 20) }));
+    let base = custom_server(app).await;
+    let dir = with_login();
+    let q = ClaudeUsage::new(dir.path(), Some(format!("{base}/usage"))).fetch(&json!({}), true).await;
+    assert_eq!(q["error"], "Resposta grande demais");
+}
+
+#[tokio::test]
+async fn url_sem_https_nao_recebe_o_token() {
+    let dir = with_login();
+    let q = ClaudeUsage::new(dir.path(), Some("http://example.com/usage".into())).fetch(&json!({}), true).await;
+    assert_eq!(q["error"], "URL da cota insegura");
+}
+
+#[tokio::test]
+async fn guarda_semanal_por_modelo_e_uso_extra() {
+    let (c, f, _d) = setup(true).await;
+    *f.replies.lock().unwrap() = vec![(
+        200,
+        json!({"five_hour": {"utilization": 10, "resets_at": future(3600)}, "seven_day": {"utilization": 5, "resets_at": future(86400)},
+               "seven_day_opus": {"utilization": 8.4, "resets_at": future(86400)}, "extra_usage": {"is_enabled": true}}),
+    )];
+    let q = c.fetch(&json!({}), true).await;
+    assert_eq!((q["weeklyOpusPct"].clone(), q["extraUsage"].clone()), (json!(8.4), json!(true)));
+    assert!(q["weeklySonnetPct"].is_null()); // ausente na resposta
+}

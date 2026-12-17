@@ -4,6 +4,12 @@
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Cliente HTTP para destinos fixos (Claude, Telegram): não segue redirecionamento, assim um 3xx vira erro em vez de levar
+/// o pedido (e o token na URL do Telegram) para outro lugar. Os cookies já ficam desligados (feature não habilitada).
+pub fn http_client(timeout: std::time::Duration) -> reqwest::Client {
+    reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(timeout).build().unwrap()
+}
+
 pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }

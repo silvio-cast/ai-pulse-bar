@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "aipulse-app"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aipulse-core",
  "reqwest 0.12.28",
@@ -32,7 +32,7 @@ dependencies = [
 
 [[package]]
 name = "aipulse-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "chrono",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "aipulse-hook-sender"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aipulse-core",
  "axum",
@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "aipulse-pulse"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aipulse-core",
  "axum",

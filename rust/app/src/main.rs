@@ -5,6 +5,7 @@
 
 mod autostart;
 mod ipc;
+mod setup;
 mod shell;
 
 use aipulse_core::config::app_data_dir;
@@ -14,7 +15,6 @@ use aipulse_core::Core;
 use shell::Shell;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Manager, RunEvent};
@@ -29,26 +29,6 @@ fn warn(msg: &str) {
     }
     #[cfg(not(windows))]
     eprintln!("{msg}");
-}
-
-/// Mesmo desenho da bandeja do app Node: círculo com degradê.
-fn tray_icon() -> Image<'static> {
-    const N: usize = 32;
-    let (c, radius) = (15.5_f64, 13.6_f64);
-    let mut rgba = vec![0u8; N * N * 4];
-    for y in 0..N {
-        for x in 0..N {
-            let d = ((x as f64 - c).powi(2) + (y as f64 - c).powi(2)).sqrt();
-            if d <= radius {
-                let (t, i) = (d / radius, (y * N + x) * 4);
-                rgba[i] = (56.0 + t * 80.0).round() as u8;
-                rgba[i + 1] = (189.0 - t * 40.0).round() as u8;
-                rgba[i + 2] = 248;
-                rgba[i + 3] = if d > radius - 2.0 { ((radius - d) * 127.0).round() as u8 } else { 255 };
-            }
-        }
-    }
-    Image::new_owned(rgba, N as u32, N as u32)
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -68,7 +48,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
     TrayIconBuilder::new()
-        .icon(tray_icon())
+        .icon(app.default_window_icon().cloned().expect("ícone do app"))
         .tooltip("AI Pulse Bar — Antigravity & Claude Code")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -169,6 +149,11 @@ fn startup(app: &mut App, silent: bool) -> Result<(), Box<dyn std::error::Error>
 }
 
 fn main() {
+    // chamado pelo instalador (NSIS): faz o passo, sem janela nem porta, e sai
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(step) = setup::parse(&args) {
+        std::process::exit(i32::from(setup::run(step).is_err()));
+    }
     let silent = std::env::args().any(|a| a == "--autostart");
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![

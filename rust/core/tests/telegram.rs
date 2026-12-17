@@ -231,3 +231,59 @@ async fn pergunta_pelo_telegram_nao_repete_avisos() {
     t.handle_notification_event(&waiting("Claude needs your permission to use AskUserQuestion")).await;
     assert_eq!(m.texts().len(), 1);
 }
+
+#[tokio::test]
+async fn outra_resposta_pede_o_texto_e_a_proxima_mensagem_vira_a_resposta() {
+    let (m, base) = start_mock().await;
+    let decided: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = decided.clone();
+    let decide: aipulse_core::telegram::DecideFn = Arc::new(move |a, id, rest| {
+        log.lock().unwrap().push(format!("{a}:{id}:{}", rest.join(",")));
+        Decision::ok(Some("✅ minha resposta"))
+    });
+    let t = notifier(&cfg_with(&base, json!({})), &base, None, None);
+    let h = t.start_polling(decide).unwrap();
+    wait_until(|| !m.calls_of("getUpdates").is_empty()).await;
+    m.queue.lock().unwrap().extend([
+        json!({"update_id": 1, "callback_query": {"id": "c1", "data": "ask:ab12:0:w", "message": {"chat": {"id": 1}, "message_id": 56}}}),
+        json!({"update_id": 2, "message": {"chat": {"id": 1}, "text": "  minha resposta "}}),
+        json!({"update_id": 3, "message": {"chat": {"id": 1}, "text": "outro texto"}}), // já respondida: ignora
+    ]);
+    wait_until(|| m.texts().len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    h.abort();
+    assert_eq!(*decided.lock().unwrap(), ["ask:ab12:0,x,minha resposta"]); // o "w" não decide nada sozinho
+    let texts = m.texts();
+    assert!(texts[0].contains("Escreva sua resposta") && texts[1].contains("Resposta enviada"), "{texts:?}");
+    assert_eq!(m.calls_of("sendMessage")[0]["reply_markup"]["force_reply"], true);
+    let edits = m.calls_of("editMessageReplyMarkup");
+    assert_eq!((edits.len(), edits[0]["message_id"].as_i64()), (1, Some(56))); // só a pergunta ganha o resultado
+    assert_eq!(edits[0]["reply_markup"]["inline_keyboard"][0][0]["text"], "✅ minha resposta");
+}
+
+#[tokio::test]
+async fn erro_de_rede_nao_vaza_o_token_do_bot() {
+    let base = "http://127.0.0.1:1"; // porta fechada: conexão recusada
+    let t = notifier(&cfg_with(base, json!({})), base, None, None);
+    let r = t.send_message("oi", None).await;
+    assert!(!r.ok);
+    assert!(!r.error.unwrap().contains("TOKEN"));
+    assert!(!t.detect_chat_id("TOKEN").await.to_string().contains("TOKEN"));
+    assert!(!t.api("getMe", json!({}), Duration::from_secs(2)).await.unwrap_err().contains("TOKEN"));
+}
+
+#[tokio::test]
+async fn segundo_alerta_em_95_sem_repetir_nem_duplicar() {
+    let (m, base) = start_mock().await;
+    let t = notifier(&cfg_with(&base, json!({})), &base, None, None);
+    let q = |p: u32, reset: f64| json!({"fiveHourPct": p, "fiveHourResetsAt": reset, "weeklyPct": 10});
+    t.check_quota_warning("claude", &q(90, 9_999_999_999.0)).await;
+    t.check_quota_warning("claude", &q(96, 9_999_999_999.0)).await; // sobe para o crítico
+    t.check_quota_warning("claude", &q(97, 9_999_999_999.0)).await; // já avisado
+    assert_eq!(m.texts().len(), 2);
+    assert!(m.texts()[1].contains("Cota quase no fim") && m.texts()[1].contains("96%"));
+    // janela nova que já nasce em 98%: uma mensagem só, a crítica
+    t.check_quota_warning("claude", &q(98, 8_888_888_888.0)).await;
+    t.check_quota_warning("claude", &q(98, 8_888_888_888.0)).await;
+    assert_eq!(m.texts().len(), 3);
+}
